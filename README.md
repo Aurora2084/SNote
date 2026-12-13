@@ -1,7 +1,7 @@
 <div align="center">
   <img src="build/icon.svg" alt="SNote Icon" width="96" />
   <h1>SNote</h1>
-  <p><strong>Typst Research Studio</strong> — 基于 Electron 的双链 Typst 知识库与科研笔记软件</p>
+  <p><strong>Structured· Notes · Organized with Typst & Embeddings</strong> — 基于 Electron 的双链 Typst 知识库与科研笔记软件</p>
 </div>
 
 ---
