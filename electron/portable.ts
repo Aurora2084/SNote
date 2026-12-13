@@ -18,6 +18,8 @@ export interface PortablePaths {
   crashDumpsDir: string;
   typstCacheDir: string;
   annotationsDir: string;
+  pluginsDir: string;
+  extensionsCatalogDir: string;
   bundledTypstExe: string;
 }
 
@@ -62,6 +64,8 @@ export function getPortablePaths(portableRoot: string): PortablePaths {
     crashDumpsDir: path.join(dataDir, 'crashDumps'),
     typstCacheDir: path.join(dataDir, 'typst-cache'),
     annotationsDir: path.join(dataDir, 'annotations'),
+    pluginsDir: path.join(root, 'plugins'),
+    extensionsCatalogDir: path.join(root, 'extensions'),
     bundledTypstExe: path.join(root, 'bin', 'typst.exe'),
   };
 }
@@ -87,6 +91,7 @@ export function ensurePortableLayoutSync(
     paths.crashDumpsDir,
     paths.typstCacheDir,
     paths.annotationsDir,
+    paths.pluginsDir,
     paths.hsnipsDir,
     paths.ragDir,
   ];

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSettings,
   LlmRefactorRequest,
+  LocalServicePreset,
   PdfAnnotation,
   SketchDocument,
   SnoteAPI,
@@ -79,6 +80,24 @@ const api: SnoteAPI = {
 
   refactorNoteWithLlm: (params: LlmRefactorRequest) =>
     ipcRenderer.invoke('llm:refactorNote', params),
+
+  probeLocalService: (url: string) => ipcRenderer.invoke('service:probe', url),
+  startLocalService: (preset: LocalServicePreset) =>
+    ipcRenderer.invoke('service:start', preset),
+  stopLocalService: (id: string) => ipcRenderer.invoke('service:stop', id),
+  getLocalServiceStatus: (id: string, url?: string) =>
+    ipcRenderer.invoke('service:status', id, url),
+  saveServiceCapture: (filename: string, pngBase64: string) =>
+    ipcRenderer.invoke('service:saveCapture', filename, pngBase64),
+
+  listPlugins: () => ipcRenderer.invoke('plugin:list'),
+  installPluginFromCatalog: (pluginId: string) =>
+    ipcRenderer.invoke('plugin:installCatalog', pluginId),
+  installPluginFromDisk: () => ipcRenderer.invoke('plugin:installFromDisk'),
+  setPluginEnabled: (pluginId: string, enabled: boolean) =>
+    ipcRenderer.invoke('plugin:setEnabled', pluginId, enabled),
+  uninstallPlugin: (pluginId: string) =>
+    ipcRenderer.invoke('plugin:uninstall', pluginId),
 
   openExternal: (url: string) => ipcRenderer.invoke('app:openExternal', url),
   onVaultChanged: (callback: (index: VaultIndex) => void) => {

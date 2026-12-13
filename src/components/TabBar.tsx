@@ -2,38 +2,22 @@ import React from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
+  Columns2,
   FileDown,
-  FileText,
-  GitFork,
   Moon,
   PanelLeft,
   PanelRight,
-  PenTool,
-  Plus,
+  Rows2,
   ScrollText,
   Search,
+  Server,
   Settings,
   Sun,
-  X,
 } from 'lucide-react';
-
-export interface WorkspaceTab {
-  id: string;
-  kind: 'note' | 'graph' | 'pdf' | 'sketch';
-  title: string;
-  relPath?: string;
-  pdfPath?: string;
-  isVaultPdf?: boolean;
-  sketchPath?: string;
-}
 
 interface TabBarProps {
   vaultName: string;
   activePathLabel: string | null;
-  tabs: WorkspaceTab[];
-  activeTabId: string | null;
-  dirtyPaths: Record<string, boolean>;
   canGoBack: boolean;
   canGoForward: boolean;
   leftOpen: boolean;
@@ -42,15 +26,16 @@ interface TabBarProps {
   viewMode: 'edit' | 'split' | 'preview';
   previewMode: 'note' | 'paper';
   isNoteActive: boolean;
+  hasActiveTab: boolean;
   onToggleLeftSidebar: () => void;
   onToggleRightSidebar: () => void;
   onGoBack: () => void;
   onGoForward: () => void;
-  onSelectTab: (tabId: string) => void;
-  onCloseTab: (tabId: string) => void;
-  onNewNote: () => void;
   onChangeViewMode: (mode: 'edit' | 'split' | 'preview') => void;
   onChangePreviewMode: (mode: 'note' | 'paper') => void;
+  onSplitRight: () => void;
+  onSplitDown: () => void;
+  onOpenServices: () => void;
   onExportPdf: () => void;
   onOpenRefactorModal?: () => void;
   onOpenQuickSwitcher: () => void;
@@ -61,9 +46,6 @@ interface TabBarProps {
 export const TabBar: React.FC<TabBarProps> = ({
   vaultName,
   activePathLabel,
-  tabs,
-  activeTabId,
-  dirtyPaths,
   canGoBack,
   canGoForward,
   leftOpen,
@@ -72,15 +54,16 @@ export const TabBar: React.FC<TabBarProps> = ({
   viewMode,
   previewMode,
   isNoteActive,
+  hasActiveTab,
   onToggleLeftSidebar,
   onToggleRightSidebar,
   onGoBack,
   onGoForward,
-  onSelectTab,
-  onCloseTab,
-  onNewNote,
   onChangeViewMode,
   onChangePreviewMode,
+  onSplitRight,
+  onSplitDown,
+  onOpenServices,
   onExportPdf,
   onOpenRefactorModal,
   onOpenQuickSwitcher,
@@ -170,6 +153,26 @@ export const TabBar: React.FC<TabBarProps> = ({
                 </button>
               </div>
 
+              {viewMode !== 'edit' && (
+                <div className="segmented" title="Typst 渲染模式">
+                  <button
+                    className={`segmented-btn ${previewMode === 'note' ? 'active' : ''}`}
+                    onClick={() => onChangePreviewMode('note')}
+                    title="自适应流式阅读页"
+                  >
+                    笔记
+                  </button>
+                  <button
+                    className={`segmented-btn ${previewMode === 'paper' ? 'active' : ''}`}
+                    onClick={() => onChangePreviewMode('paper')}
+                    title="保留原生 A4 纸张分页"
+                  >
+                    <ScrollText size={11} />
+                    纸张
+                  </button>
+                </div>
+              )}
+
               {onOpenRefactorModal && (
                 <button
                   className="pill-btn swiss-ai-btn"
@@ -191,6 +194,34 @@ export const TabBar: React.FC<TabBarProps> = ({
               </button>
             </>
           )}
+
+          {hasActiveTab && (
+            <div className="segmented" title="VS Code 式分栏视图">
+              <button
+                className="segmented-btn"
+                onClick={onSplitRight}
+                title="向右分栏 (Ctrl+Shift+\\)"
+              >
+                <Columns2 size={12} />
+              </button>
+              <button
+                className="segmented-btn"
+                onClick={onSplitDown}
+                title="向下分栏 (Ctrl+Shift+-)"
+              >
+                <Rows2 size={12} />
+              </button>
+            </div>
+          )}
+
+          <button
+            className="pill-btn"
+            onClick={onOpenServices}
+            title="打开本地端口服务工作台 (CIF 晶体查看器 / Jupyter Lab)"
+          >
+            <Server size={12} />
+            PORT
+          </button>
 
           <button
             className="pill-btn swiss-search-trigger"
@@ -229,81 +260,6 @@ export const TabBar: React.FC<TabBarProps> = ({
           </button>
         </div>
       </header>
-
-      <div className="swiss-tabbar">
-        <div className="tabs-scroll">
-          {tabs.map((tab, idx) => {
-            const isActive = tab.id === activeTabId;
-            const isDirty = tab.relPath ? Boolean(dirtyPaths[tab.relPath]) : false;
-            const numPrefix = String(idx + 1).padStart(2, '0');
-            return (
-              <div
-                key={tab.id}
-                className={`tab-item ${isActive ? 'active' : ''}`}
-                onClick={() => onSelectTab(tab.id)}
-                onMouseDown={(e) => {
-                  if (e.button === 1) {
-                    e.preventDefault();
-                    onCloseTab(tab.id);
-                  }
-                }}
-                title={tab.relPath ?? tab.pdfPath ?? tab.sketchPath ?? tab.title}
-              >
-                <span className="tab-index">{numPrefix}</span>
-                {tab.kind === 'graph' ? (
-                  <GitFork size={12} style={{ flexShrink: 0, color: 'var(--accent-text)' }} />
-                ) : tab.kind === 'pdf' ? (
-                  <BookOpen size={12} style={{ flexShrink: 0, color: 'var(--amber)' }} />
-                ) : tab.kind === 'sketch' ? (
-                  <PenTool size={12} style={{ flexShrink: 0, color: 'var(--success)' }} />
-                ) : (
-                  <FileText size={12} style={{ flexShrink: 0, opacity: 0.75 }} />
-                )}
-                <span className="tab-title">{tab.title}</span>
-                {isDirty && <span className="tab-dirty-dot" title="未保存修改" />}
-                <button
-                  className="tab-close"
-                  title="关闭标签页 (Ctrl+W)"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCloseTab(tab.id);
-                  }}
-                >
-                  <X size={12} />
-                </button>
-              </div>
-            );
-          })}
-
-          <button
-            className="icon-btn icon-btn-sm"
-            title="新建笔记 (Ctrl+N)"
-            onClick={onNewNote}
-          >
-            <Plus size={14} />
-          </button>
-        </div>
-
-        {isNoteActive && viewMode !== 'edit' && (
-          <div className="segmented" style={{ marginBottom: 4 }} title="Typst 渲染模式">
-            <button
-              className={`segmented-btn ${previewMode === 'note' ? 'active' : ''}`}
-              onClick={() => onChangePreviewMode('note')}
-              title="自适应流式阅读页"
-            >
-              笔记
-            </button>
-            <button
-              className={`segmented-btn ${previewMode === 'paper' ? 'active' : ''}`}
-              onClick={() => onChangePreviewMode('paper')}
-              title="保留原生 A4 纸张分页"
-            >
-              <ScrollText size={11} />
-              纸张
-            </button>
-          </div>
-        )}
-      </div>
     </div>
   );
 };

@@ -206,15 +206,27 @@ async function packagePortable() {
     );
   }
 
-  // Bundle local typst.exe into release/SNote/bin/typst.exe for zero-dependency portability
+  const binDir = path.join(releaseRoot, 'bin');
   const typstBin = findTypstBinary();
   if (typstBin && (await exists(typstBin))) {
-    const binDir = path.join(releaseRoot, 'bin');
     await fs.mkdir(binDir, { recursive: true });
     await fs.copyFile(typstBin, path.join(binDir, 'typst.exe'));
     console.log(`[package-portable] Bundled Typst compiler from ${typstBin}`);
   } else {
     console.warn('[package-portable] Warning: local typst.exe not found on PATH; SNote will rely on system PATH.');
+  }
+
+  // Copy built distributable plugin catalog -> release/SNote/extensions/
+  // and create empty user plugins/ directory (plugins install on user demand)
+  const distPluginsDir = path.join(rootDir, 'dist-plugins');
+  const extensionsDestDir = path.join(releaseRoot, 'extensions');
+  const pluginsDestDir = path.join(releaseRoot, 'plugins');
+  await fs.mkdir(pluginsDestDir, { recursive: true });
+  if (await exists(distPluginsDir)) {
+    await fs.cp(distPluginsDir, extensionsDestDir, { recursive: true });
+    console.log('[package-portable] Bundled plugin catalog into extensions/');
+  } else {
+    console.warn('[package-portable] Warning: dist-plugins/ not found; run `npm run build:plugins` first.');
   }
 
   // Create visible top-level portable directories inside release/SNote/

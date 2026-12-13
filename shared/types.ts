@@ -55,7 +55,7 @@ export interface UnlinkedMention {
 
 export interface FileTreeNode {
   type: 'file' | 'folder';
-  fileKind?: 'note' | 'pdf' | 'sketch';
+  fileKind?: 'note' | 'pdf' | 'sketch' | 'cif' | 'ipynb';
   name: string;
   relPath: string;
   children?: FileTreeNode[];
@@ -218,6 +218,63 @@ export interface TypstCheckResult {
   error?: string;
 }
 
+export type LocalServiceKind = 'cif' | 'jupyter' | 'custom';
+
+export interface LocalServicePreset {
+  id: string;
+  name: string;
+  url: string;
+  command: string;
+  cwd?: string;
+  kind: LocalServiceKind;
+  description?: string;
+}
+
+export interface LocalServiceStatus {
+  id: string;
+  reachable: boolean;
+  runningBySnote: boolean;
+  pid?: number;
+  url: string;
+  detectedUrl?: string;
+  statusCode?: number;
+  error?: string;
+  logs: string[];
+}
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  publisher: string;
+  description: string;
+  kind: LocalServiceKind;
+  defaultUrl: string;
+  startCommand: string;
+  fileAssociations: string[];
+  buildScript?: string;
+}
+
+export interface CatalogPluginEntry extends PluginManifest {
+  packageFile: string;
+  sha256: string;
+  sizeBytes: number;
+}
+
+export interface InstalledPluginInfo {
+  manifest: PluginManifest;
+  installPath: string;
+  enabled: boolean;
+  running: boolean;
+  reachable: boolean;
+}
+
+export interface PluginListResponse {
+  installed: InstalledPluginInfo[];
+  catalog: CatalogPluginEntry[];
+  pluginsDir: string;
+}
+
 export interface AppSettings {
   lastVault: string | null;
   recentVaults: string[];
@@ -232,6 +289,8 @@ export interface AppSettings {
   ragApiKey: string;
   ragEmbeddingModel: string;
   ragChatModel: string;
+  servicePresets: LocalServicePreset[];
+  disabledPluginIds: string[];
 }
 
 export interface HsnipsLoadResult {
@@ -373,6 +432,29 @@ export interface SnoteAPI {
   selectHsnipsFile(): Promise<string | null>;
 
   refactorNoteWithLlm(params: LlmRefactorRequest): Promise<LlmRefactorResult>;
+
+  probeLocalService(
+    url: string
+  ): Promise<{ reachable: boolean; statusCode?: number; error?: string }>;
+  startLocalService(preset: LocalServicePreset): Promise<LocalServiceStatus>;
+  stopLocalService(id: string): Promise<LocalServiceStatus>;
+  getLocalServiceStatus(
+    id: string,
+    url?: string
+  ): Promise<LocalServiceStatus>;
+  saveServiceCapture(
+    filename: string,
+    pngBase64: string
+  ): Promise<{ relPath: string }>;
+
+  listPlugins(): Promise<PluginListResponse>;
+  installPluginFromCatalog(pluginId: string): Promise<InstalledPluginInfo>;
+  installPluginFromDisk(): Promise<InstalledPluginInfo | null>;
+  setPluginEnabled(
+    pluginId: string,
+    enabled: boolean
+  ): Promise<InstalledPluginInfo>;
+  uninstallPlugin(pluginId: string): Promise<void>;
 
   openExternal(url: string): Promise<void>;
   onVaultChanged(callback: (index: VaultIndex) => void): () => void;

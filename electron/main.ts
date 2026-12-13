@@ -5,6 +5,7 @@ import path from 'node:path';
 import type {
   AppSettings,
   LlmRefactorRequest,
+  LocalServicePreset,
   PdfAnnotation,
   SketchDocument,
 } from '../shared/types';
@@ -15,8 +16,10 @@ import {
   resolvePortableRagPath,
   type PortablePaths,
 } from './portable';
+import { PluginManager } from './pluginManager';
 import { RagService } from './ragService';
 import { RefactorService } from './refactorService';
+import { probeLoopbackUrl, ServiceManager } from './serviceManager';
 import { SettingsService } from './settingsService';
 import { SketchService } from './sketchService';
 import { TypstService } from './typstService';
@@ -30,6 +33,7 @@ const annotationService = new AnnotationService();
 const sketchService = new SketchService();
 const ragService = new RagService();
 const refactorService = new RefactorService(ragService);
+const serviceManager = new ServiceManager();
 const authorizedExternalPdfs = new Set<string>();
 
 function resolvePortableDefaults(): {
@@ -60,6 +64,34 @@ const portableDefaults = portableRoot ? resolvePortableDefaults() : undefined;
 const portablePaths: PortablePaths | null = portableRoot
   ? ensurePortableLayoutSync(portableRoot, portableDefaults)
   : null;
+
+function resolvePluginDirs(): { pluginsDir: string; catalogDir: string } {
+  if (portablePaths) {
+    return {
+      pluginsDir: portablePaths.pluginsDir,
+      catalogDir: portablePaths.extensionsCatalogDir,
+    };
+  }
+  const projectRoot = path.resolve(__dirname, '..');
+  const devCatalogCandidates = [
+    path.join(projectRoot, 'dist-plugins'),
+    path.resolve(process.cwd(), 'dist-plugins'),
+  ];
+  const catalogDir =
+    devCatalogCandidates.find((p) => fsSync.existsSync(p)) ??
+    devCatalogCandidates[0];
+  return {
+    pluginsDir: path.join(projectRoot, '.snote-dev-plugins'),
+    catalogDir,
+  };
+}
+
+const resolvedPluginDirs = resolvePluginDirs();
+const pluginManager = new PluginManager(
+  resolvedPluginDirs.pluginsDir,
+  resolvedPluginDirs.catalogDir,
+  serviceManager
+);
 
 if (portablePaths) {
   app.setPath('appData', portablePaths.dataDir);
@@ -193,6 +225,21 @@ function applyWindowThemeOverlay(theme: 'dark' | 'light'): void {
   }
 }
 
+function resolveToolsDir(): string {
+  const candidates = [
+    portablePaths ? path.join(portablePaths.root, 'tools') : '',
+    path.resolve(__dirname, '../tools'),
+    path.resolve(process.resourcesPath || '', '..', 'tools'),
+    path.resolve(process.cwd(), 'tools'),
+  ].filter(Boolean);
+  for (const cand of candidates) {
+    if (fsSync.existsSync(cand)) {
+      return cand;
+    }
+  }
+  return candidates[0];
+}
+
 function resolveWindowIconPath(): string | undefined {
   const candidates = [
     path.resolve(__dirname, '../build/icon.ico'),
@@ -233,6 +280,7 @@ function createWindow(theme: 'dark' | 'light'): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      webviewTag: true,
     },
   });
 
@@ -659,6 +707,114 @@ function registerIpcHandlers(): void {
     }
   );
 
+  ipcMain.handle('service:probe', async (_event, url: string) => {
+    return probeLoopbackUrl(url);
+  });
+
+  ipcMain.handle(
+    'service:start',
+    async (_event, preset: LocalServicePreset) => {
+      const pluginId = preset.id.startsWith('plugin:')
+        ? preset.id.slice('plugin:'.length)
+        : undefined;
+      const pluginDir = pluginId
+        ? path.join(pluginManager.getPluginsDir(), pluginId)
+        : undefined;
+      return serviceManager.startService(preset, {
+        vaultPath: vaultService.getVaultPath() || resolveDefaultVaultPath(),
+        appRoot: portablePaths ? portablePaths.root : path.resolve(__dirname, '..'),
+        toolsDir: resolveToolsDir(),
+        pluginDir,
+      });
+    }
+  );
+
+  ipcMain.handle('service:stop', async (_event, id: string) => {
+    return serviceManager.stopService(id);
+  });
+
+  ipcMain.handle(
+    'service:status',
+    async (_event, id: string, overrideUrl?: string) => {
+      return serviceManager.getStatus(id, overrideUrl);
+    }
+  );
+
+  ipcMain.handle(
+    'service:saveCapture',
+    async (_event, filename: string, pngBase64: string) => {
+      return serviceManager.saveCapturedAsset(
+        vaultService.getVaultPath(),
+        filename,
+        pngBase64
+      );
+    }
+  );
+
+  ipcMain.handle('plugin:list', async () => {
+    const settings = await settingsService.load();
+    return pluginManager.listPlugins(settings.disabledPluginIds);
+  });
+
+  ipcMain.handle('plugin:installCatalog', async (_event, pluginId: string) => {
+    const settings = await settingsService.load();
+    const nextDisabled = settings.disabledPluginIds.filter((id) => id !== pluginId);
+    if (nextDisabled.length !== settings.disabledPluginIds.length) {
+      await settingsService.update({ disabledPluginIds: nextDisabled });
+    }
+    return pluginManager.installFromCatalog(pluginId, nextDisabled);
+  });
+
+  ipcMain.handle('plugin:installFromDisk', async () => {
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: '选择 SNote 插件安装包 (.snote-plugin.zip) 或插件文件夹',
+      properties: ['openFile'],
+      filters: [
+        { name: 'SNote Plugin Package', extensions: ['zip'] },
+        { name: 'All Files', extensions: ['*'] },
+      ],
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return null;
+    }
+    const settings = await settingsService.load();
+    return pluginManager.installFromPath(
+      res.filePaths[0],
+      settings.disabledPluginIds
+    );
+  });
+
+  ipcMain.handle(
+    'plugin:setEnabled',
+    async (_event, pluginId: string, enabled: boolean) => {
+      const settings = await settingsService.load();
+      const set = new Set(settings.disabledPluginIds);
+      if (enabled) {
+        set.delete(pluginId);
+      } else {
+        set.add(pluginId);
+        await serviceManager.stopService(`plugin:${pluginId}`);
+      }
+      const nextDisabled = Array.from(set);
+      await settingsService.update({ disabledPluginIds: nextDisabled });
+      const list = await pluginManager.listPlugins(nextDisabled);
+      const found = list.installed.find((p) => p.manifest.id === pluginId);
+      if (!found) {
+        throw new Error(`Plugin not installed: ${pluginId}`);
+      }
+      return found;
+    }
+  );
+
+  ipcMain.handle('plugin:uninstall', async (_event, pluginId: string) => {
+    const settings = await settingsService.load();
+    const nextDisabled = settings.disabledPluginIds.filter((id) => id !== pluginId);
+    if (nextDisabled.length !== settings.disabledPluginIds.length) {
+      await settingsService.update({ disabledPluginIds: nextDisabled });
+    }
+    await pluginManager.uninstallPlugin(pluginId);
+  });
+
   ipcMain.handle('app:openExternal', async (_event, url: string) => {
     try {
       const parsed = new URL(url);
@@ -686,8 +842,13 @@ app.whenReady().then(async () => {
   });
 });
 
+app.on('before-quit', () => {
+  void serviceManager.disposeAll();
+});
+
 app.on('window-all-closed', () => {
   vaultService.dispose();
+  void serviceManager.disposeAll();
   if (process.platform !== 'darwin') {
     app.quit();
   }

@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FolderTree, Search } from 'lucide-react';
+import { Blocks, FolderTree, Search } from 'lucide-react';
 import type {
   AppSettings,
   GraphNode,
+  InstalledPluginInfo,
+  LocalServicePreset,
+  PluginListResponse,
   RagStats,
   TypstCheckResult,
   TypstDiagnostic,
@@ -11,22 +14,41 @@ import type {
 } from '../shared/types';
 import { parseHsnipsFile, type ParsedHsnips } from '../shared/hsnips';
 import {
+  closeGroup,
+  closeTabInGroup,
+  createInitialLayout,
+  findGroup,
+  getAllGroups,
+  getFirstGroupId,
+  openTabInGroup,
+  selectTabInGroup,
+  splitGroup,
+  updateSplitRatio,
+  updateTabsAcrossGroups,
+  type EditorGroupNode,
+  type LayoutNode,
+  type WorkspaceTab,
+} from '../shared/layout';
+import {
   getBaseNameNoExt,
   normalizeRelPath,
   resolveWikilinkTarget,
 } from '../shared/wikilink';
 import { FileExplorer } from './components/FileExplorer';
 import { GraphView } from './components/GraphView';
+import { GroupTabBar } from './components/GroupTabBar';
 import { PdfViewer } from './components/PdfViewer';
+import { PluginManagerPane } from './components/PluginManagerPane';
 import { PromptModal } from './components/PromptModal';
 import { QuickSwitcher } from './components/QuickSwitcher';
 import { RefactorModal } from './components/RefactorModal';
 import { RightSidebar, type RightTab } from './components/RightSidebar';
 import { SearchPane } from './components/SearchPane';
+import { ServiceViewport } from './components/ServiceViewport';
 import { SettingsModal } from './components/SettingsModal';
 import { SketchEditor } from './components/SketchEditor';
 import { StatusBar } from './components/StatusBar';
-import { TabBar, type WorkspaceTab } from './components/TabBar';
+import { TabBar } from './components/TabBar';
 import { TypstPreview } from './components/TypstPreview';
 import {
   TypstEditor,
@@ -48,6 +70,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   ragApiKey: '',
   ragEmbeddingModel: '',
   ragChatModel: 'deepseek-flash',
+  servicePresets: [],
+  disabledPluginIds: [],
 };
 
 interface ToastItem {
@@ -62,6 +86,12 @@ interface PromptState {
   parentFolder?: string;
 }
 
+interface NotePreviewEntry {
+  pages: string[];
+  diagnostics: TypstDiagnostic[];
+  durationMs: number;
+}
+
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [vaultIndex, setVaultIndex] = useState<VaultIndex | null>(null);
@@ -73,30 +103,40 @@ export const App: React.FC = () => {
     isBundled: boolean;
   } | null>(null);
 
-  // Layout state
+  // Sidebar & split layout state
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
-  const [leftTab, setLeftTab] = useState<'files' | 'search'>('files');
-  const [leftWidth, setLeftWidth] = useState(250);
+  const [leftTab, setLeftTab] = useState<'files' | 'search' | 'plugins'>('files');
+  const [leftWidth, setLeftWidth] = useState(260);
   const [rightWidth, setRightWidth] = useState(290);
-  const [splitRatio, setSplitRatio] = useState(0.5);
-  const [viewMode, setViewMode] = useState<'edit' | 'split' | 'preview'>('split');
+  const [pluginList, setPluginList] = useState<PluginListResponse | null>(null);
+  const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
 
-  // Tabs & navigation history
-  const [tabs, setTabs] = useState<WorkspaceTab[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const [layout, setLayout] = useState<LayoutNode>(() => createInitialLayout());
+  const [focusedGroupId, setFocusedGroupId] = useState<string>('group-1');
+  const [groupViewModes, setGroupViewModes] = useState<
+    Record<string, 'edit' | 'split' | 'preview'>
+  >({});
+  const [groupNoteSplitRatios, setGroupNoteSplitRatios] = useState<
+    Record<string, number>
+  >({});
+
   const [historyStack, setHistoryStack] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
 
-  // Document buffers
+  // Document buffers & preview cache
   const [noteBuffers, setNoteBuffers] = useState<Record<string, string>>({});
   const [dirtyPaths, setDirtyPaths] = useState<Record<string, boolean>>({});
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
   const [jumpTarget, setJumpTarget] = useState<JumpTarget | null>(null);
   const jumpSeqRef = useRef(0);
-  const [insertRequest, setInsertRequest] = useState<InsertTextRequest | null>(null);
+  const [insertRequest, setInsertRequest] = useState<InsertTextRequest | null>(
+    null
+  );
   const insertSeqRef = useRef(0);
-  const [lastActiveNoteRelPath, setLastActiveNoteRelPath] = useState<string | null>(null);
+  const [lastActiveNoteRelPath, setLastActiveNoteRelPath] = useState<
+    string | null
+  >(null);
   const [rightTab, setRightTab] = useState<RightTab>('backlinks');
   const [ragExternalQuery, setRagExternalQuery] = useState<{
     text: string;
@@ -104,16 +144,17 @@ export const App: React.FC = () => {
   } | null>(null);
   const ragQuerySeqRef = useRef(0);
 
-  // Typst preview state
-  const [previewPages, setPreviewPages] = useState<string[]>([]);
-  const [diagnostics, setDiagnostics] = useState<TypstDiagnostic[]>([]);
+  const [previewCache, setPreviewCache] = useState<
+    Record<string, NotePreviewEntry>
+  >({});
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [compiling, setCompiling] = useState(false);
-  const [compileDuration, setCompileDuration] = useState(0);
   const compileReqIdRef = useRef(0);
 
   // Unlinked mentions
-  const [unlinkedMentions, setUnlinkedMentions] = useState<UnlinkedMention[]>([]);
+  const [unlinkedMentions, setUnlinkedMentions] = useState<UnlinkedMention[]>(
+    []
+  );
 
   // Modals & Toasts
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
@@ -122,9 +163,12 @@ export const App: React.FC = () => {
   const [promptState, setPromptState] = useState<PromptState | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const splitAreaRef = useRef<HTMLDivElement | null>(null);
   const noteBuffersRef = useRef(noteBuffers);
   noteBuffersRef.current = noteBuffers;
+  const focusedGroupIdRef = useRef(focusedGroupId);
+  focusedGroupIdRef.current = focusedGroupId;
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
 
   const pushToast = useCallback(
     (text: string, action?: { label: string; onClick: () => void }) => {
@@ -133,25 +177,43 @@ export const App: React.FC = () => {
         ...prev,
         { id, text, actionLabel: action?.label, onAction: action?.onClick },
       ]);
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, action ? 5500 : 3200);
+      setTimeout(
+        () => {
+          setToasts((prev) => prev.filter((t) => t.id !== id));
+        },
+        action ? 5500 : 3200
+      );
     },
     []
   );
 
-  // Apply theme attribute to root
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', settings.theme);
   }, [settings.theme]);
 
+  const allGroups = useMemo(() => getAllGroups(layout), [layout]);
+  const focusedGroup = useMemo(
+    () => findGroup(layout, focusedGroupId) ?? allGroups[0] ?? null,
+    [layout, focusedGroupId, allGroups]
+  );
+
+  useEffect(() => {
+    if (focusedGroup && focusedGroup.id !== focusedGroupId) {
+      setFocusedGroupId(focusedGroup.id);
+    }
+  }, [focusedGroup, focusedGroupId]);
+
   const activeTab = useMemo(
-    () => tabs.find((t) => t.id === activeTabId) ?? null,
-    [tabs, activeTabId]
+    () =>
+      focusedGroup?.tabs.find((t) => t.id === focusedGroup.activeTabId) ?? null,
+    [focusedGroup]
   );
 
   const activeRelPath =
     activeTab?.kind === 'note' ? activeTab.relPath ?? null : null;
+
+  const focusedViewMode =
+    (focusedGroup && groupViewModes[focusedGroup.id]) || 'split';
 
   useEffect(() => {
     setShowDiagnostics(false);
@@ -189,10 +251,23 @@ export const App: React.FC = () => {
     [historyIndex]
   );
 
+  const openTab = useCallback((tab: WorkspaceTab, targetGroupId?: string) => {
+    setLayout((prev) => {
+      const gid =
+        targetGroupId && findGroup(prev, targetGroupId)
+          ? targetGroupId
+          : findGroup(prev, focusedGroupIdRef.current)
+            ? focusedGroupIdRef.current
+            : getFirstGroupId(prev);
+      setFocusedGroupId(gid);
+      return openTabInGroup(prev, gid, tab);
+    });
+  }, []);
+
   const openNote = useCallback(
     async (
       relPath: string,
-      options?: { line?: number; col?: number; skipHistory?: boolean }
+      options?: { line?: number; col?: number; skipHistory?: boolean; groupId?: string }
     ) => {
       const norm = normalizeRelPath(relPath);
       const tabId = `note:${norm}`;
@@ -209,19 +284,15 @@ export const App: React.FC = () => {
         }
       }
 
-      setTabs((prev) => {
-        if (prev.some((t) => t.id === tabId)) return prev;
-        return [
-          ...prev,
-          {
-            id: tabId,
-            kind: 'note',
-            title: getBaseNameNoExt(norm),
-            relPath: norm,
-          },
-        ];
-      });
-      setActiveTabId(tabId);
+      openTab(
+        {
+          id: tabId,
+          kind: 'note',
+          title: getBaseNameNoExt(norm),
+          relPath: norm,
+        },
+        options?.groupId
+      );
 
       if (!options?.skipHistory) {
         pushHistory(norm);
@@ -232,17 +303,12 @@ export const App: React.FC = () => {
         setJumpTarget({ line: options.line, col: options.col ?? 1, seq });
       }
     },
-    [pushHistory, pushToast]
+    [openTab, pushHistory, pushToast]
   );
 
   const openGraphTab = useCallback(() => {
-    const graphId = 'graph:vault';
-    setTabs((prev) => {
-      if (prev.some((t) => t.id === graphId)) return prev;
-      return [...prev, { id: graphId, kind: 'graph', title: '全局关系图谱' }];
-    });
-    setActiveTabId(graphId);
-  }, []);
+    openTab({ id: 'graph:vault', kind: 'graph', title: '全局关系图谱' });
+  }, [openTab]);
 
   const openPdf = useCallback(
     (pdfPath: string, isVaultFile: boolean, displayName?: string) => {
@@ -253,48 +319,252 @@ export const App: React.FC = () => {
         norm.replace(/\\/g, '/').split('/').pop()?.replace(/\.pdf$/i, '') ??
         'PDF';
 
-      setTabs((prev) => {
-        if (prev.some((t) => t.id === tabId)) return prev;
-        return [
-          ...prev,
-          {
-            id: tabId,
-            kind: 'pdf',
-            title: base,
-            pdfPath: norm,
-            isVaultPdf: isVaultFile,
-          },
-        ];
+      openTab({
+        id: tabId,
+        kind: 'pdf',
+        title: base,
+        pdfPath: norm,
+        isVaultPdf: isVaultFile,
       });
-      setActiveTabId(tabId);
     },
-    []
+    [openTab]
   );
 
   const handleOpenExternalPdf = useCallback(async () => {
     const picked = await window.snoteAPI.selectPdfFile();
     if (!picked) return;
-    openPdf(picked.path, picked.isVaultFile, picked.name.replace(/\.pdf$/i, ''));
+    openPdf(
+      picked.path,
+      picked.isVaultFile,
+      picked.name.replace(/\.pdf$/i, '')
+    );
   }, [openPdf]);
 
-  const openSketch = useCallback((relPath: string) => {
-    const norm = normalizeRelPath(relPath);
-    const tabId = `sketch:${norm}`;
-    const base = norm.split('/').pop()?.replace(/\.sketch\.json$/i, '') ?? '手绘草稿';
-    setTabs((prev) => {
-      if (prev.some((t) => t.id === tabId)) return prev;
-      return [
-        ...prev,
-        {
-          id: tabId,
-          kind: 'sketch',
-          title: base,
-          sketchPath: norm,
-        },
-      ];
-    });
-    setActiveTabId(tabId);
+  const openSketch = useCallback(
+    (relPath: string) => {
+      const norm = normalizeRelPath(relPath);
+      const tabId = `sketch:${norm}`;
+      const base =
+        norm.split('/').pop()?.replace(/\.sketch\.json$/i, '') ?? '手绘草稿';
+      openTab({
+        id: tabId,
+        kind: 'sketch',
+        title: base,
+        sketchPath: norm,
+      });
+    },
+    [openTab]
+  );
+
+  const effectiveServicePresets = useMemo<LocalServicePreset[]>(() => {
+    const pluginPresets: LocalServicePreset[] = (pluginList?.installed ?? [])
+      .filter((p) => p.enabled)
+      .map((p) => ({
+        id: `plugin:${p.manifest.id}`,
+        name: p.manifest.name,
+        url: p.manifest.defaultUrl,
+        command: p.manifest.startCommand.replace(/\$\{pluginDir\}/gi, p.installPath),
+        cwd: p.installPath,
+        kind: p.manifest.kind,
+        description: p.manifest.description,
+      }));
+    return [...pluginPresets, ...settings.servicePresets];
+  }, [pluginList, settings.servicePresets]);
+
+  const refreshPlugins = useCallback(async () => {
+    try {
+      const list = await window.snoteAPI.listPlugins();
+      setPluginList(list);
+    } catch {
+      // ignore
+    }
   }, []);
+
+  const openServiceTab = useCallback(
+    (preset?: LocalServicePreset, urlOverride?: string, titleOverride?: string) => {
+      const chosen = preset ?? effectiveServicePresets[0];
+      const presetId = chosen?.id ?? 'manual-custom';
+      const tabId = `service:${presetId}`;
+      openTab({
+        id: tabId,
+        kind: 'service',
+        title: titleOverride ?? chosen?.name ?? '本地端口服务',
+        servicePresetId: presetId,
+        serviceInitialUrl: urlOverride ?? chosen?.url,
+      });
+    },
+    [openTab, effectiveServicePresets]
+  );
+
+  const openPluginPanelToast = useCallback(
+    (message: string) => {
+      pushToast(message, {
+        label: '前往插件面板',
+        onClick: () => {
+          setLeftOpen(true);
+          setLeftTab('plugins');
+        },
+      });
+    },
+    [pushToast]
+  );
+
+  const handleOpenAssociatedFile = useCallback(
+    async (relPath: string, ext: '.cif' | '.ipynb') => {
+      const installedMatch = (pluginList?.installed ?? []).find((p) =>
+        p.manifest.fileAssociations.some((a) => a.toLowerCase() === ext)
+      );
+      if (!installedMatch) {
+        const label = ext === '.cif' ? 'CIF 3D 晶体结构查看器' : 'Jupyter Lab 工作台集成';
+        openPluginPanelToast(`尚未安装「${label}」插件，请先安装后再打开 ${ext} 文件`);
+        return;
+      }
+      if (!installedMatch.enabled) {
+        openPluginPanelToast(`插件「${installedMatch.manifest.name}」已被禁用，请先启用`);
+        return;
+      }
+
+      const preset = effectiveServicePresets.find(
+        (p) => p.id === `plugin:${installedMatch.manifest.id}`
+      );
+      if (!preset) return;
+
+      const baseUrl = preset.url.replace(/\/+$/, '');
+      const targetUrl =
+        ext === '.cif'
+          ? `${baseUrl}/?file=${encodeURIComponent(normalizeRelPath(relPath))}`
+          : baseUrl;
+      const probe = await window.snoteAPI.probeLocalService(baseUrl);
+      let resolvedUrl = targetUrl;
+      if (!probe.reachable && preset.command.trim()) {
+        const started = await window.snoteAPI
+          .startLocalService(preset)
+          .catch(() => null);
+        if (started?.detectedUrl && ext !== '.cif') {
+          resolvedUrl = started.detectedUrl;
+        }
+        void refreshPlugins();
+      }
+      openServiceTab(
+        preset,
+        resolvedUrl,
+        `${ext === '.cif' ? 'CIF' : 'Jupyter'} · ${relPath.split('/').pop() ?? relPath}`
+      );
+    },
+    [pluginList, effectiveServicePresets, openPluginPanelToast, openServiceTab, refreshPlugins]
+  );
+
+  const handleInstallCatalogPlugin = useCallback(
+    async (pluginId: string) => {
+      setBusyPluginId(pluginId);
+      try {
+        const installed = await window.snoteAPI.installPluginFromCatalog(pluginId);
+        await refreshPlugins();
+        pushToast(`已安装插件「${installed.manifest.name}」`);
+      } catch (err) {
+        pushToast(
+          `安装插件失败：${err instanceof Error ? err.message : String(err)}`
+        );
+      } finally {
+        setBusyPluginId(null);
+      }
+    },
+    [refreshPlugins, pushToast]
+  );
+
+  const handleInstallDiskPlugin = useCallback(async () => {
+    try {
+      const installed = await window.snoteAPI.installPluginFromDisk();
+      if (!installed) return;
+      await refreshPlugins();
+      pushToast(`已从本地安装包安装「${installed.manifest.name}」`);
+    } catch (err) {
+      pushToast(
+        `本地安装失败：${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }, [refreshPlugins, pushToast]);
+
+  const handleTogglePluginEnabled = useCallback(
+    async (pluginId: string, nextEnabled: boolean) => {
+      setBusyPluginId(pluginId);
+      try {
+        const updated = await window.snoteAPI.setPluginEnabled(pluginId, nextEnabled);
+        await refreshPlugins();
+        pushToast(
+          `${nextEnabled ? '已启用' : '已禁用'}插件「${updated.manifest.name}」`
+        );
+      } catch (err) {
+        pushToast(
+          `切换插件状态失败：${err instanceof Error ? err.message : String(err)}`
+        );
+      } finally {
+        setBusyPluginId(null);
+      }
+    },
+    [refreshPlugins, pushToast]
+  );
+
+  const handleUninstallPlugin = useCallback(
+    async (pluginId: string) => {
+      setBusyPluginId(pluginId);
+      try {
+        await window.snoteAPI.uninstallPlugin(pluginId);
+        setLayout((prev) =>
+          updateTabsAcrossGroups(prev, (t) =>
+            t.servicePresetId === `plugin:${pluginId}` ? null : t
+          )
+        );
+        await refreshPlugins();
+        pushToast(`已卸载插件 ${pluginId}`);
+      } catch (err) {
+        pushToast(
+          `卸载插件失败：${err instanceof Error ? err.message : String(err)}`
+        );
+      } finally {
+        setBusyPluginId(null);
+      }
+    },
+    [refreshPlugins, pushToast]
+  );
+
+  const handleLaunchPlugin = useCallback(
+    async (plugin: InstalledPluginInfo) => {
+      if (!plugin.enabled) {
+        openPluginPanelToast(`插件「${plugin.manifest.name}」已被禁用，请先启用`);
+        return;
+      }
+      setBusyPluginId(plugin.manifest.id);
+      try {
+        const preset: LocalServicePreset = {
+          id: `plugin:${plugin.manifest.id}`,
+          name: plugin.manifest.name,
+          url: plugin.manifest.defaultUrl,
+          command: plugin.manifest.startCommand.replace(
+            /\$\{pluginDir\}/gi,
+            plugin.installPath
+          ),
+          cwd: plugin.installPath,
+          kind: plugin.manifest.kind,
+          description: plugin.manifest.description,
+        };
+        const status = await window.snoteAPI.startLocalService(preset);
+        await refreshPlugins();
+        openServiceTab(
+          preset,
+          status.detectedUrl || preset.url,
+          plugin.manifest.name
+        );
+      } catch (err) {
+        pushToast(
+          `启动插件失败：${err instanceof Error ? err.message : String(err)}`
+        );
+      } finally {
+        setBusyPluginId(null);
+      }
+    },
+    [openPluginPanelToast, refreshPlugins, openServiceTab, pushToast]
+  );
 
   const handleCreateSketch = useCallback(async () => {
     const res = await window.snoteAPI.createSketch();
@@ -303,11 +573,11 @@ export const App: React.FC = () => {
     pushToast(`已创建手绘草稿：${res.relPath}`);
   }, [openSketch, pushToast]);
 
-  const handleInsertSketchIntoNote = useCallback(
-    async (svgRelPath: string, title: string) => {
+  const insertImageSnippetIntoNote = useCallback(
+    async (imageRelPath: string, caption: string) => {
       const targetRel = activeRelPath ?? lastActiveNoteRelPath;
       if (!targetRel) return;
-      const snippet = `\n#figure(\n  image("/${normalizeRelPath(svgRelPath)}", width: 85%),\n  caption: [${title}],\n)\n`;
+      const snippet = `\n#figure(\n  image("/${normalizeRelPath(imageRelPath)}", width: 85%),\n  caption: [${caption}],\n)\n`;
       const existing =
         noteBuffersRef.current[targetRel] ??
         (await window.snoteAPI.readNote(targetRel));
@@ -315,7 +585,7 @@ export const App: React.FC = () => {
       setNoteBuffers((prev) => ({ ...prev, [targetRel]: nextContent }));
       setDirtyPaths((prev) => ({ ...prev, [targetRel]: true }));
       await openNote(targetRel);
-      pushToast(`已将手绘草稿插入到「${getBaseNameNoExt(targetRel)}」`);
+      pushToast(`已将图像插入到「${getBaseNameNoExt(targetRel)}」`);
     },
     [activeRelPath, lastActiveNoteRelPath, openNote, pushToast]
   );
@@ -340,23 +610,75 @@ export const App: React.FC = () => {
     [activeRelPath, pushToast]
   );
 
+  // Split group actions (VS Code horizontal & vertical splitting)
+  const handleSplitGroup = useCallback(
+    (groupId: string, direction: 'horizontal' | 'vertical') => {
+      setLayout((prev) => {
+        const { layout: nextLayout, newGroupId } = splitGroup(
+          prev,
+          groupId,
+          direction
+        );
+        setFocusedGroupId(newGroupId);
+        return nextLayout;
+      });
+    },
+    []
+  );
+
+  const handleCloseGroup = useCallback((groupId: string) => {
+    setLayout((prev) => {
+      const { layout: nextLayout, nextFocusedGroupId } = closeGroup(
+        prev,
+        groupId
+      );
+      setFocusedGroupId(nextFocusedGroupId);
+      return nextLayout;
+    });
+  }, []);
+
+  const handleCloseTab = useCallback((groupId: string, tabId: string) => {
+    setLayout((prev) => {
+      const { layout: nextLayout, nextFocusedGroupId } = closeTabInGroup(
+        prev,
+        groupId,
+        tabId
+      );
+      setFocusedGroupId(nextFocusedGroupId);
+      return nextLayout;
+    });
+  }, []);
+
+  const handleSelectTab = useCallback((groupId: string, tabId: string) => {
+    setFocusedGroupId(groupId);
+    setLayout((prev) => selectTabInGroup(prev, groupId, tabId));
+  }, []);
+
   // Bootstrap initial settings, vault, and Typst status
   useEffect(() => {
     let mounted = true;
     const init = async () => {
-      const [loadedSettings, typstCheck, index, hsnipsRes, initialRagStats] =
-        await Promise.all([
-          window.snoteAPI.getSettings(),
-          window.snoteAPI.checkTypst(),
-          window.snoteAPI.openVault(),
-          window.snoteAPI.loadHsnips(),
-          window.snoteAPI.getRagStats(),
-        ]);
+      const [
+        loadedSettings,
+        typstCheck,
+        index,
+        hsnipsRes,
+        initialRagStats,
+        initialPlugins,
+      ] = await Promise.all([
+        window.snoteAPI.getSettings(),
+        window.snoteAPI.checkTypst(),
+        window.snoteAPI.openVault(),
+        window.snoteAPI.loadHsnips(),
+        window.snoteAPI.getRagStats(),
+        window.snoteAPI.listPlugins(),
+      ]);
       if (!mounted) return;
       setSettings(loadedSettings);
       setTypstStatus(typstCheck);
       setVaultIndex(index);
       setRagStats(initialRagStats);
+      setPluginList(initialPlugins);
       if (hsnipsRes.content) {
         setParsedHsnips(parseHsnipsFile(hsnipsRes.content));
       }
@@ -406,23 +728,24 @@ export const App: React.FC = () => {
     };
   }, [activeRelPath, vaultIndex]);
 
-  // Debounced auto-save for active dirty buffer
+  // Debounced auto-save for active dirty buffer (and any other dirty buffers)
   useEffect(() => {
-    if (!activeRelPath || !dirtyPaths[activeRelPath]) return;
-    const contentToSave = noteBuffers[activeRelPath];
-    if (contentToSave === undefined) return;
+    const dirtyEntries = Object.entries(dirtyPaths).filter(([, isDirty]) => isDirty);
+    if (dirtyEntries.length === 0) return;
 
     const timer = setTimeout(() => {
-      void window.snoteAPI
-        .writeNote(activeRelPath, contentToSave)
-        .then((nextIndex) => {
+      for (const [rel] of dirtyEntries) {
+        const contentToSave = noteBuffersRef.current[rel];
+        if (contentToSave === undefined) continue;
+        void window.snoteAPI.writeNote(rel, contentToSave).then((nextIndex) => {
           setVaultIndex(nextIndex);
-          setDirtyPaths((prev) => ({ ...prev, [activeRelPath]: false }));
+          setDirtyPaths((prev) => ({ ...prev, [rel]: false }));
         });
+      }
     }, 500);
 
     return () => clearTimeout(timer);
-  }, [activeRelPath, noteBuffers, dirtyPaths]);
+  }, [noteBuffers, dirtyPaths]);
 
   const saveActiveNow = useCallback(async () => {
     if (!activeRelPath) return;
@@ -434,9 +757,9 @@ export const App: React.FC = () => {
     pushToast(`已保存 ${getBaseNameNoExt(activeRelPath)}`);
   }, [activeRelPath, pushToast]);
 
-  // Debounced live Typst SVG compilation
+  // Debounced live Typst SVG compilation for active focused note
   useEffect(() => {
-    if (!activeRelPath || viewMode === 'edit') return;
+    if (!activeRelPath || focusedViewMode === 'edit') return;
     const content = noteBuffers[activeRelPath];
     if (content === undefined) return;
 
@@ -454,11 +777,17 @@ export const App: React.FC = () => {
         .then((res) => {
           if (res.cancelled || reqId !== compileReqIdRef.current) return;
           setCompiling(false);
-          setCompileDuration(res.durationMs);
-          setDiagnostics(res.diagnostics);
-          if (res.ok) {
-            setPreviewPages(res.pages);
-          }
+          setPreviewCache((prev) => {
+            const existing = prev[activeRelPath];
+            return {
+              ...prev,
+              [activeRelPath]: {
+                pages: res.ok ? res.pages : existing?.pages ?? [],
+                diagnostics: res.diagnostics,
+                durationMs: res.durationMs,
+              },
+            };
+          });
         })
         .catch(() => {
           if (reqId === compileReqIdRef.current) setCompiling(false);
@@ -469,7 +798,7 @@ export const App: React.FC = () => {
   }, [
     activeRelPath,
     activeContent,
-    viewMode,
+    focusedViewMode,
     settings.previewMode,
     settings.theme,
     allRelPaths,
@@ -477,7 +806,7 @@ export const App: React.FC = () => {
 
   // Navigate [[target#heading]] (creates note if unresolved)
   const handleNavigateLink = useCallback(
-    async (target: string, heading: string | null) => {
+    async (target: string, heading: string | null, groupId?: string) => {
       if (!vaultIndex) return;
       const allPaths = Object.keys(vaultIndex.notes);
       let resolved = resolveWikilinkTarget(
@@ -502,7 +831,7 @@ export const App: React.FC = () => {
         if (foundHeading) targetLine = foundHeading.line;
       }
 
-      await openNote(resolved, { line: targetLine });
+      await openNote(resolved, { line: targetLine, groupId });
     },
     [vaultIndex, activeRelPath, openNote, pushToast]
   );
@@ -557,8 +886,10 @@ export const App: React.FC = () => {
 
   const handleRenameEntry = useCallback(
     async (oldRelPath: string, newRelPath: string) => {
-      // Flush dirty buffer first
-      if (dirtyPaths[oldRelPath] && noteBuffersRef.current[oldRelPath] !== undefined) {
+      if (
+        dirtyPaths[oldRelPath] &&
+        noteBuffersRef.current[oldRelPath] !== undefined
+      ) {
         await window.snoteAPI.writeNote(
           oldRelPath,
           noteBuffersRef.current[oldRelPath]
@@ -572,7 +903,6 @@ export const App: React.FC = () => {
       );
       setVaultIndex(index);
 
-      // Refresh buffers for updated files
       const updatedMap = new Set(result.updatedFiles);
       const nextBuffers = { ...noteBuffersRef.current };
       if (nextBuffers[oldRelPath] !== undefined) {
@@ -586,8 +916,8 @@ export const App: React.FC = () => {
       }
       setNoteBuffers(nextBuffers);
 
-      setTabs((prev) =>
-        prev.map((t) =>
+      setLayout((prev) =>
+        updateTabsAcrossGroups(prev, (t) =>
           t.relPath === oldRelPath
             ? {
                 ...t,
@@ -597,9 +927,6 @@ export const App: React.FC = () => {
               }
             : t
         )
-      );
-      setActiveTabId((prev) =>
-        prev === `note:${oldRelPath}` ? `note:${result.newRelPath}` : prev
       );
 
       if (result.updatedFiles.length > 0) {
@@ -625,22 +952,16 @@ export const App: React.FC = () => {
       const index = await window.snoteAPI.deleteEntry(relPath);
       setVaultIndex(index);
 
-      setTabs((prev) => {
-        const remaining = prev.filter(
-          (t) =>
-            !t.relPath ||
-            (t.relPath !== relPath && !t.relPath.startsWith(`${relPath}/`))
-        );
-        if (
-          activeTabId &&
-          !remaining.some((t) => t.id === activeTabId)
-        ) {
-          setActiveTabId(remaining[remaining.length - 1]?.id ?? null);
-        }
-        return remaining;
-      });
+      setLayout((prev) =>
+        updateTabsAcrossGroups(prev, (t) =>
+          !t.relPath ||
+          (t.relPath !== relPath && !t.relPath.startsWith(`${relPath}/`))
+            ? t
+            : null
+        )
+      );
     },
-    [activeTabId]
+    []
   );
 
   const handleDuplicateNote = useCallback(
@@ -666,7 +987,9 @@ export const App: React.FC = () => {
       setVaultIndex(res.index);
       if (res.changed) {
         if (noteBuffersRef.current[mention.sourceRelPath] !== undefined) {
-          const updatedText = await window.snoteAPI.readNote(mention.sourceRelPath);
+          const updatedText = await window.snoteAPI.readNote(
+            mention.sourceRelPath
+          );
           setNoteBuffers((prev) => ({
             ...prev,
             [mention.sourceRelPath]: updatedText,
@@ -678,23 +1001,9 @@ export const App: React.FC = () => {
     [activeNoteRecord, pushToast]
   );
 
-  const handleCloseTab = useCallback(
-    (tabId: string) => {
-      setTabs((prev) => {
-        const idx = prev.findIndex((t) => t.id === tabId);
-        const next = prev.filter((t) => t.id !== tabId);
-        if (tabId === activeTabId) {
-          const fallback = next[Math.min(idx, next.length - 1)] ?? null;
-          setActiveTabId(fallback ? fallback.id : null);
-        }
-        return next;
-      });
-    },
-    [activeTabId]
-  );
-
   const canGoBack = historyIndex > 0;
-  const canGoForward = historyIndex >= 0 && historyIndex < historyStack.length - 1;
+  const canGoForward =
+    historyIndex >= 0 && historyIndex < historyStack.length - 1;
 
   const goBack = useCallback(() => {
     if (!canGoBack) return;
@@ -726,19 +1035,20 @@ export const App: React.FC = () => {
     async (vaultPath?: string) => {
       const index = await window.snoteAPI.openVault(vaultPath);
       setVaultIndex(index);
-      setTabs([]);
-      setActiveTabId(null);
+      const initial = createInitialLayout();
+      setLayout(initial);
+      setFocusedGroupId(initial.id);
+      setGroupViewModes({});
       setNoteBuffers({});
       setDirtyPaths({});
       setHistoryStack([]);
       setHistoryIndex(-1);
-      setPreviewPages([]);
-      setDiagnostics([]);
+      setPreviewCache({});
       const updated = await window.snoteAPI.getSettings();
       setSettings(updated);
       const firstKey = Object.keys(index.notes)[0];
       if (firstKey) {
-        await openNote(firstKey);
+        await openNote(firstKey, { groupId: initial.id });
       }
     },
     [openNote]
@@ -789,10 +1099,17 @@ export const App: React.FC = () => {
       } else if (mod && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         setLeftOpen((v) => !v);
+      } else if (mod && e.shiftKey && e.key === '\\') {
+        e.preventDefault();
+        handleSplitGroup(focusedGroupIdRef.current, 'horizontal');
+      } else if (mod && e.shiftKey && (e.key === '-' || e.key === '_')) {
+        e.preventDefault();
+        handleSplitGroup(focusedGroupIdRef.current, 'vertical');
       } else if (mod && e.key.toLowerCase() === 'w') {
-        if (activeTabId) {
+        const grp = findGroup(layoutRef.current, focusedGroupIdRef.current);
+        if (grp?.activeTabId) {
           e.preventDefault();
-          handleCloseTab(activeTabId);
+          handleCloseTab(grp.id, grp.activeTabId);
         }
       } else if (e.altKey && e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -807,15 +1124,16 @@ export const App: React.FC = () => {
   }, [
     saveActiveNow,
     openGraphTab,
-    activeTabId,
+    handleSplitGroup,
     handleCloseTab,
     goBack,
     goForward,
   ]);
 
-  // Resizer drag helpers
+  // Resizer drag helpers (adds body.is-resizing so <webview> never swallows mousemove)
   const startSidebarResize = (side: 'left' | 'right', e: React.MouseEvent) => {
     e.preventDefault();
+    document.body.classList.add('is-resizing');
     const startX = e.clientX;
     const startW = side === 'left' ? leftWidth : rightWidth;
     const onMove = (ev: MouseEvent) => {
@@ -828,6 +1146,7 @@ export const App: React.FC = () => {
       else setRightWidth(next);
     };
     const onUp = () => {
+      document.body.classList.remove('is-resizing');
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
@@ -835,15 +1154,51 @@ export const App: React.FC = () => {
     window.addEventListener('mouseup', onUp);
   };
 
-  const startSplitResize = (e: React.MouseEvent) => {
+  const startBranchResize = (
+    splitId: string,
+    direction: 'horizontal' | 'vertical',
+    containerEl: HTMLElement | null,
+    e: React.MouseEvent
+  ) => {
     e.preventDefault();
+    if (!containerEl) return;
+    document.body.classList.add('is-resizing');
     const onMove = (ev: MouseEvent) => {
-      const rect = splitAreaRef.current?.getBoundingClientRect();
-      if (!rect || rect.width <= 0) return;
-      const ratio = (ev.clientX - rect.left) / rect.width;
-      setSplitRatio(Math.min(0.8, Math.max(0.2, ratio)));
+      const rect = containerEl.getBoundingClientRect();
+      const ratio =
+        direction === 'horizontal'
+          ? (ev.clientX - rect.left) / Math.max(rect.width, 1)
+          : (ev.clientY - rect.top) / Math.max(rect.height, 1);
+      setLayout((prev) => updateSplitRatio(prev, splitId, ratio));
     };
     const onUp = () => {
+      document.body.classList.remove('is-resizing');
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const startNoteSplitResize = (
+    groupId: string,
+    areaEl: HTMLElement | null,
+    e: React.MouseEvent
+  ) => {
+    e.preventDefault();
+    if (!areaEl) return;
+    document.body.classList.add('is-resizing');
+    const onMove = (ev: MouseEvent) => {
+      const rect = areaEl.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.min(
+        0.8,
+        Math.max(0.2, (ev.clientX - rect.left) / rect.width)
+      );
+      setGroupNoteSplitRatios((prev) => ({ ...prev, [groupId]: ratio }));
+    };
+    const onUp = () => {
+      document.body.classList.remove('is-resizing');
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
@@ -858,43 +1213,377 @@ export const App: React.FC = () => {
         ? activeTab.pdfPath ?? null
         : activeTab?.kind === 'sketch'
           ? activeTab.sketchPath ?? null
-          : activeTab?.kind === 'graph'
-            ? '关系图谱'
-            : null;
+          : activeTab?.kind === 'service'
+            ? activeTab.title
+            : activeTab?.kind === 'graph'
+              ? '关系图谱'
+              : null;
 
+  const activePreviewEntry = activeRelPath
+    ? previewCache[activeRelPath]
+    : undefined;
+  const activeDiagnostics = activePreviewEntry?.diagnostics ?? [];
   const totalNoteLinks =
     (activeNoteRecord?.outgoingLinks.length ?? 0) + activeBacklinks.length;
   const activeSnippetCount = settings.snippetsEnabled
     ? parsedHsnips?.snippets.length ?? 0
     : 0;
 
+  const branchRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const noteAreaRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const renderGroupContent = (group: EditorGroupNode, tab: WorkspaceTab | null) => {
+    if (!tab) {
+      return (
+        <div className="empty-state">
+          <h2 style={{ margin: 0, color: 'var(--text-bright)' }}>
+            SNote · Typst 双链知识库
+          </h2>
+          <p style={{ margin: 0, maxWidth: 420, lineHeight: 1.6 }}>
+            在左侧选择笔记或 <code>.cif</code> 晶体文件，按下{' '}
+            <code>Ctrl+O</code> 快速切换，或开启本地端口工作台连接 Jupyter。
+          </p>
+          <div style={{ display: 'flex', gap: 10, marginTop: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button
+              className="pill-btn"
+              onClick={() => setPromptState({ kind: 'note' })}
+            >
+              新建笔记
+            </button>
+            <button className="pill-btn" onClick={openGraphTab}>
+              打开关系图谱
+            </button>
+            <button className="pill-btn" onClick={() => openServiceTab()}>
+              打开本地端口服务
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (tab.kind === 'graph') {
+      return (
+        <GraphView
+          mode="full"
+          nodes={vaultIndex?.graph.nodes ?? []}
+          edges={vaultIndex?.graph.edges ?? []}
+          activeRelPath={null}
+          theme={settings.theme}
+          onSelectNode={(node) => void handleSelectGraphNode(node)}
+        />
+      );
+    }
+
+    if (tab.kind === 'pdf' && tab.pdfPath) {
+      return (
+        <PdfViewer
+          pdfPath={tab.pdfPath}
+          title={tab.title}
+          isVaultFile={Boolean(tab.isVaultPdf)}
+          onOpenCreatedNote={(rel) => void openNote(rel, { groupId: group.id })}
+          onNotify={pushToast}
+        />
+      );
+    }
+
+    if (tab.kind === 'sketch' && tab.sketchPath) {
+      return (
+        <SketchEditor
+          relPath={tab.sketchPath}
+          title={tab.title}
+          canInsertToNote={Boolean(lastActiveNoteRelPath)}
+          onInsertIntoActiveNote={(svgRel, sketchTitle) =>
+            void insertImageSnippetIntoNote(svgRel, sketchTitle)
+          }
+          onVaultUpdated={() => {
+            void window.snoteAPI.refreshVault().then(setVaultIndex).catch(() => {});
+          }}
+          onNotify={pushToast}
+        />
+      );
+    }
+
+    if (tab.kind === 'service') {
+      return (
+        <ServiceViewport
+          presets={effectiveServicePresets}
+          customPresets={settings.servicePresets}
+          initialPresetId={tab.servicePresetId}
+          initialUrlOverride={tab.serviceInitialUrl}
+          canInsertToNote={Boolean(lastActiveNoteRelPath)}
+          onSaveCustomPresets={(next) =>
+            handleUpdateSettings({ servicePresets: next })
+          }
+          onInsertCaptureToNote={(assetRel, title) =>
+            void insertImageSnippetIntoNote(assetRel, title)
+          }
+          onOpenPluginsPane={() => {
+            setLeftOpen(true);
+            setLeftTab('plugins');
+          }}
+          onNotify={pushToast}
+        />
+      );
+    }
+
+    const noteRel = tab.relPath!;
+    const noteContent = noteBuffers[noteRel] ?? '';
+    const gViewMode = groupViewModes[group.id] ?? 'split';
+    const gSplitRatio = groupNoteSplitRatios[group.id] ?? 0.5;
+    const isFocusedNote =
+      group.id === focusedGroup?.id && noteRel === activeRelPath;
+    const cachedPreview = previewCache[noteRel];
+    const noteRec = vaultIndex?.notes[noteRel];
+    const noteLinksCount =
+      (noteRec?.outgoingLinks.length ?? 0) +
+      (vaultIndex?.backlinks[noteRel]?.length ?? 0);
+
+    return (
+      <div
+        className="editor-preview-area"
+        ref={(el) => {
+          noteAreaRefs.current[group.id] = el;
+        }}
+      >
+        {gViewMode !== 'preview' && (
+          <div
+            className="pane-editor"
+            style={{
+              width:
+                gViewMode === 'split'
+                  ? `${Math.round(gSplitRatio * 1000) / 10}%`
+                  : '100%',
+              paddingRight: gViewMode === 'edit' ? 10 : 0,
+            }}
+          >
+            <div className="editor-card">
+              <div className="doc-meta-header">
+                <span className="doc-meta-filename" title={noteRel}>
+                  {noteRel}
+                </span>
+                <div className="doc-meta-pills">
+                  <button
+                    className="meta-pill blue"
+                    onClick={() => {
+                      setFocusedGroupId(group.id);
+                      setRightOpen(true);
+                      setRightTab('backlinks');
+                    }}
+                    title="查看反向链接与出链"
+                  >
+                    LINKS: {String(noteLinksCount).padStart(2, '0')}
+                  </button>
+                  <button
+                    className="meta-pill amber"
+                    onClick={() => {
+                      setFocusedGroupId(group.id);
+                      setRightOpen(true);
+                      setRightTab('rag');
+                    }}
+                    title="打开双链 RAG 知识库"
+                  >
+                    <span className="swiss-dot-amber" />
+                    RAG: {ragStats?.updatedAt ? 'SYNCED' : 'READY'}
+                  </button>
+                  {activeSnippetCount > 0 && (
+                    <button
+                      className="meta-pill"
+                      onClick={() => setSettingsOpen(true)}
+                      title="HyperSnips 片段规则数"
+                    >
+                      HSNIPS: {activeSnippetCount}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <TypstEditor
+                relPath={noteRel}
+                value={noteContent}
+                theme={settings.theme}
+                fontSize={settings.editorFontSize}
+                allRelPaths={allRelPaths}
+                notesMap={vaultIndex?.notes ?? {}}
+                diagnostics={
+                  isFocusedNote && showDiagnostics
+                    ? cachedPreview?.diagnostics ?? []
+                    : []
+                }
+                jumpTarget={isFocusedNote ? jumpTarget : null}
+                insertRequest={isFocusedNote ? insertRequest : null}
+                snippetsEnabled={settings.snippetsEnabled}
+                parsedHsnips={parsedHsnips}
+                onChange={(nextVal) => {
+                  setNoteBuffers((prev) => ({ ...prev, [noteRel]: nextVal }));
+                  setDirtyPaths((prev) => ({ ...prev, [noteRel]: true }));
+                }}
+                onCursorChange={(line, col) => {
+                  if (group.id === focusedGroupIdRef.current) {
+                    setCursorPos({ line, col });
+                  }
+                }}
+                onNavigateLink={(target, heading) =>
+                  void handleNavigateLink(target, heading, group.id)
+                }
+                onCreateSketchAndInsert={() => void handleCreateSketch()}
+                onSearchInRag={handleSearchInRag}
+                onOpenRefactorModal={() => {
+                  setFocusedGroupId(group.id);
+                  setRefactorModalOpen(true);
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {gViewMode === 'split' && (
+          <div
+            className="resizer"
+            onMouseDown={(e) =>
+              startNoteSplitResize(group.id, noteAreaRefs.current[group.id], e)
+            }
+          />
+        )}
+
+        {gViewMode !== 'edit' && (
+          <div
+            style={{
+              flex: 1,
+              minWidth: 0,
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            <TypstPreview
+              pages={cachedPreview?.pages ?? []}
+              diagnostics={cachedPreview?.diagnostics ?? []}
+              showDiagnostics={isFocusedNote ? showDiagnostics : false}
+              compiling={isFocusedNote ? compiling : false}
+              durationMs={cachedPreview?.durationMs ?? 0}
+              previewMode={settings.previewMode}
+              onToggleDiagnostics={() => setShowDiagnostics((v) => !v)}
+              onNavigateLink={(target, heading) =>
+                void handleNavigateLink(target, heading, group.id)
+              }
+              onJumpToDiagnostic={(line, col) => {
+                if (gViewMode === 'preview') {
+                  setGroupViewModes((prev) => ({ ...prev, [group.id]: 'split' }));
+                }
+                const seq = ++jumpSeqRef.current;
+                setJumpTarget({ line, col, seq });
+              }}
+            />
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderLayoutNode = (node: LayoutNode): React.ReactNode => {
+    if (node.type === 'group') {
+      const groupTab =
+        node.tabs.find((t) => t.id === node.activeTabId) ?? null;
+      const isFocused = node.id === focusedGroup?.id;
+      return (
+        <div
+          key={node.id}
+          className={`editor-group ${isFocused ? 'focused' : ''} ${
+            allGroups.length > 1 ? 'multi' : ''
+          }`}
+          onMouseDown={() => setFocusedGroupId(node.id)}
+        >
+          <GroupTabBar
+            tabs={node.tabs}
+            activeTabId={node.activeTabId}
+            dirtyPaths={dirtyPaths}
+            canCloseGroup={allGroups.length > 1}
+            onSelectTab={(tabId) => handleSelectTab(node.id, tabId)}
+            onCloseTab={(tabId) => handleCloseTab(node.id, tabId)}
+            onNewNote={() => {
+              setFocusedGroupId(node.id);
+              setPromptState({ kind: 'note' });
+            }}
+            onSplitRight={() => handleSplitGroup(node.id, 'horizontal')}
+            onSplitDown={() => handleSplitGroup(node.id, 'vertical')}
+            onCloseGroup={() => handleCloseGroup(node.id)}
+          />
+          <div className="editor-group-body">
+            {renderGroupContent(node, groupTab)}
+          </div>
+        </div>
+      );
+    }
+
+    const isHorizontal = node.direction === 'horizontal';
+    return (
+      <div
+        key={node.id}
+        ref={(el) => {
+          branchRefs.current[node.id] = el;
+        }}
+        className={`split-branch split-${node.direction}`}
+      >
+        <div
+          className="split-child"
+          style={{
+            flex: `0 0 ${Math.round(node.ratio * 1000) / 10}%`,
+          }}
+        >
+          {renderLayoutNode(node.first)}
+        </div>
+        <div
+          className={`split-resizer ${
+            isHorizontal ? 'split-resizer-h' : 'split-resizer-v'
+          }`}
+          onMouseDown={(e) =>
+            startBranchResize(
+              node.id,
+              node.direction,
+              branchRefs.current[node.id],
+              e
+            )
+          }
+        />
+        <div className="split-child" style={{ flex: 1 }}>
+          {renderLayoutNode(node.second)}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="app-shell">
       <TabBar
         vaultName={vaultIndex?.vaultName ?? 'SNote'}
         activePathLabel={activePathLabel}
-        tabs={tabs}
-        activeTabId={activeTabId}
-        dirtyPaths={dirtyPaths}
         canGoBack={canGoBack}
         canGoForward={canGoForward}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
         theme={settings.theme}
-        viewMode={viewMode}
+        viewMode={focusedViewMode}
         previewMode={settings.previewMode}
         isNoteActive={activeTab?.kind === 'note'}
+        hasActiveTab={Boolean(activeTab)}
         onToggleLeftSidebar={() => setLeftOpen((v) => !v)}
         onToggleRightSidebar={() => setRightOpen((v) => !v)}
         onGoBack={goBack}
         onGoForward={goForward}
-        onSelectTab={setActiveTabId}
-        onCloseTab={handleCloseTab}
-        onNewNote={() => setPromptState({ kind: 'note' })}
-        onChangeViewMode={setViewMode}
+        onChangeViewMode={(mode) => {
+          if (!focusedGroup) return;
+          setGroupViewModes((prev) => ({ ...prev, [focusedGroup.id]: mode }));
+        }}
         onChangePreviewMode={(mode) =>
           void handleUpdateSettings({ previewMode: mode })
         }
+        onSplitRight={() =>
+          focusedGroup && handleSplitGroup(focusedGroup.id, 'horizontal')
+        }
+        onSplitDown={() =>
+          focusedGroup && handleSplitGroup(focusedGroup.id, 'vertical')
+        }
+        onOpenServices={() => openServiceTab()}
         onExportPdf={() => void handleExportPdf()}
         onOpenRefactorModal={() => setRefactorModalOpen(true)}
         onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
@@ -925,6 +1614,16 @@ export const App: React.FC = () => {
                   <Search size={13} />
                   搜索
                 </button>
+                <button
+                  className={`sidebar-tab-btn ${leftTab === 'plugins' ? 'active' : ''}`}
+                  onClick={() => {
+                    setLeftTab('plugins');
+                    void refreshPlugins();
+                  }}
+                >
+                  <Blocks size={13} />
+                  插件
+                </button>
               </div>
 
               {leftTab === 'files' ? (
@@ -944,6 +1643,11 @@ export const App: React.FC = () => {
                   onOpenNote={(rel) => void openNote(rel)}
                   onOpenPdf={(rel) => openPdf(rel, true)}
                   onOpenSketch={(rel) => openSketch(rel)}
+                  onOpenCifFile={(rel) => void handleOpenAssociatedFile(rel, '.cif')}
+                  onOpenIpynbFile={(rel) =>
+                    void handleOpenAssociatedFile(rel, '.ipynb')
+                  }
+                  onOpenServices={() => openServiceTab()}
                   onCreateNote={(folder) =>
                     setPromptState({ kind: 'note', parentFolder: folder })
                   }
@@ -959,19 +1663,38 @@ export const App: React.FC = () => {
                     setRightOpen(true);
                     setRightTab('rag');
                   }}
-                  onRenameEntry={(oldP, newP) => void handleRenameEntry(oldP, newP)}
-                  onDeleteEntry={(rel, isDir) => void handleDeleteEntry(rel, isDir)}
+                  onRenameEntry={(oldP, newP) =>
+                    void handleRenameEntry(oldP, newP)
+                  }
+                  onDeleteEntry={(rel, isDir) =>
+                    void handleDeleteEntry(rel, isDir)
+                  }
                   onDuplicateNote={(rel) => void handleDuplicateNote(rel)}
-                  onRevealEntry={(rel) => void window.snoteAPI.revealInExplorer(rel)}
+                  onRevealEntry={(rel) =>
+                    void window.snoteAPI.revealInExplorer(rel)
+                  }
                   onRefresh={() =>
                     void window.snoteAPI.refreshVault().then(setVaultIndex)
                   }
                 />
-              ) : (
+              ) : leftTab === 'search' ? (
                 <SearchPane
                   onOpenNoteAtLine={(rel, line, col) =>
                     void openNote(rel, { line, col })
                   }
+                />
+              ) : (
+                <PluginManagerPane
+                  pluginList={pluginList}
+                  busyPluginId={busyPluginId}
+                  onRefresh={() => void refreshPlugins()}
+                  onInstallFromCatalog={(id) => void handleInstallCatalogPlugin(id)}
+                  onInstallFromDisk={() => void handleInstallDiskPlugin()}
+                  onToggleEnabled={(id, en) =>
+                    void handleTogglePluginEnabled(id, en)
+                  }
+                  onUninstall={(id) => void handleUninstallPlugin(id)}
+                  onLaunchPlugin={(plug) => void handleLaunchPlugin(plug)}
                 />
               )}
             </aside>
@@ -982,218 +1705,44 @@ export const App: React.FC = () => {
           </>
         )}
 
-        <main className="workspace-main">
-          <div className="editor-preview-area" ref={splitAreaRef}>
-            {!activeTab ? (
-              <div className="empty-state">
-                <h2 style={{ margin: 0, color: 'var(--text-bright)' }}>
-                  SNote · Typst 双链知识库
-                </h2>
-                <p style={{ margin: 0, maxWidth: 420, lineHeight: 1.6 }}>
-                  在左侧选择一篇 `.typ` 笔记，或按下 <code>Ctrl+O</code>{' '}
-                  快速搜索、<code>Ctrl+N</code> 新建笔记。
-                </p>
-                <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
-                  <button
-                    className="pill-btn"
-                    onClick={() => setPromptState({ kind: 'note' })}
-                  >
-                    新建笔记
-                  </button>
-                  <button className="pill-btn" onClick={openGraphTab}>
-                    打开关系图谱
-                  </button>
-                </div>
-              </div>
-            ) : activeTab.kind === 'graph' ? (
-              <GraphView
-                mode="full"
-                nodes={vaultIndex?.graph.nodes ?? []}
-                edges={vaultIndex?.graph.edges ?? []}
-                activeRelPath={null}
-                theme={settings.theme}
-                onSelectNode={(node) => void handleSelectGraphNode(node)}
-              />
-            ) : activeTab.kind === 'pdf' && activeTab.pdfPath ? (
-              <PdfViewer
-                pdfPath={activeTab.pdfPath}
-                title={activeTab.title}
-                isVaultFile={Boolean(activeTab.isVaultPdf)}
-                onOpenCreatedNote={(rel) => void openNote(rel)}
-                onNotify={pushToast}
-              />
-            ) : activeTab.kind === 'sketch' && activeTab.sketchPath ? (
-              <SketchEditor
-                relPath={activeTab.sketchPath}
-                title={activeTab.title}
-                canInsertToNote={Boolean(lastActiveNoteRelPath)}
-                onInsertIntoActiveNote={(svgRel, sketchTitle) =>
-                  void handleInsertSketchIntoNote(svgRel, sketchTitle)
-                }
-                onVaultUpdated={() => {
-                  void window.snoteAPI.refreshVault().then(setVaultIndex).catch(() => {});
-                }}
-                onNotify={pushToast}
-              />
-            ) : (
-              <>
-                {viewMode !== 'preview' && activeRelPath && (
-                  <div
-                    className="pane-editor"
-                    style={{
-                      width:
-                        viewMode === 'split'
-                          ? `${Math.round(splitRatio * 1000) / 10}%`
-                          : '100%',
-                      paddingRight: viewMode === 'edit' ? 10 : 0,
-                    }}
-                  >
-                    <div className="editor-card">
-                      <div className="doc-meta-header">
-                        <span className="doc-meta-filename" title={activeRelPath}>
-                          {activeRelPath}
-                        </span>
-                        <div className="doc-meta-pills">
-                          <button
-                            className="meta-pill blue"
-                            onClick={() => {
-                              setRightOpen(true);
-                              setRightTab('backlinks');
-                            }}
-                            title="查看反向链接与出链"
-                          >
-                            LINKS: {String(totalNoteLinks).padStart(2, '0')}
-                          </button>
-                          <button
-                            className="meta-pill amber"
-                            onClick={() => {
-                              setRightOpen(true);
-                              setRightTab('rag');
-                            }}
-                            title="打开双链 RAG 知识库"
-                          >
-                            <span className="swiss-dot-amber" />
-                            RAG: {ragStats?.updatedAt ? 'SYNCED' : 'READY'}
-                          </button>
-                          {activeSnippetCount > 0 && (
-                            <button
-                              className="meta-pill"
-                              onClick={() => setSettingsOpen(true)}
-                              title="HyperSnips 片段规则数"
-                            >
-                              HSNIPS: {activeSnippetCount}
-                            </button>
-                          )}
-                        </div>
-                      </div>
+        <main className="workspace-main">{renderLayoutNode(layout)}</main>
 
-                      <TypstEditor
-                        relPath={activeRelPath}
-                        value={activeContent}
-                        theme={settings.theme}
-                        fontSize={settings.editorFontSize}
-                        allRelPaths={allRelPaths}
-                        notesMap={vaultIndex?.notes ?? {}}
-                        diagnostics={showDiagnostics ? diagnostics : []}
-                        jumpTarget={jumpTarget}
-                        insertRequest={insertRequest}
-                        snippetsEnabled={settings.snippetsEnabled}
-                        parsedHsnips={parsedHsnips}
-                        onChange={(nextVal) => {
-                          setNoteBuffers((prev) => ({
-                            ...prev,
-                            [activeRelPath]: nextVal,
-                          }));
-                          setDirtyPaths((prev) => ({
-                            ...prev,
-                            [activeRelPath]: true,
-                          }));
-                        }}
-                        onCursorChange={(line, col) =>
-                          setCursorPos({ line, col })
-                        }
-                        onNavigateLink={(target, heading) =>
-                          void handleNavigateLink(target, heading)
-                        }
-                        onCreateSketchAndInsert={() => void handleCreateSketch()}
-                        onSearchInRag={handleSearchInRag}
-                        onOpenRefactorModal={() => setRefactorModalOpen(true)}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {viewMode === 'split' && (
-                  <div className="resizer" onMouseDown={startSplitResize} />
-                )}
-
-                {viewMode !== 'edit' && (
-                  <div
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      height: '100%',
-                      display: 'flex',
-                      flexDirection: 'column',
-                    }}
-                  >
-                    <TypstPreview
-                      pages={previewPages}
-                      diagnostics={diagnostics}
-                      showDiagnostics={showDiagnostics}
-                      compiling={compiling}
-                      durationMs={compileDuration}
-                      previewMode={settings.previewMode}
-                      onToggleDiagnostics={() => setShowDiagnostics((v) => !v)}
-                      onNavigateLink={(target, heading) =>
-                        void handleNavigateLink(target, heading)
-                      }
-                      onJumpToDiagnostic={(line, col) => {
-                        if (viewMode === 'preview') setViewMode('split');
-                        const seq = ++jumpSeqRef.current;
-                        setJumpTarget({ line, col, seq });
-                      }}
-                    />
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </main>
-
-        {rightOpen && activeTab?.kind !== 'pdf' && activeTab?.kind !== 'sketch' && (
-          <>
-            <div
-              className="resizer"
-              onMouseDown={(e) => startSidebarResize('right', e)}
-            />
-            <aside
-              className="sidebar sidebar-right"
-              style={{ width: rightWidth }}
-            >
-              <RightSidebar
-                vaultIndex={vaultIndex}
-                activeNote={activeNoteRecord}
-                backlinks={activeBacklinks}
-                unlinkedMentions={unlinkedMentions}
-                theme={settings.theme}
-                activeTab={rightTab}
-                onTabChange={setRightTab}
-                ragExternalQuery={ragExternalQuery}
-                onOpenNoteAtLine={(rel, line, col) =>
-                  void openNote(rel, { line, col })
-                }
-                onNavigateLink={(target, heading) =>
-                  void handleNavigateLink(target, heading)
-                }
-                onLinkMention={(m) => void handleLinkMention(m)}
-                onSelectGraphNode={(node) => void handleSelectGraphNode(node)}
-                onInsertWikilink={handleInsertWikilinkFromRag}
-                onNotify={pushToast}
+        {rightOpen &&
+          activeTab?.kind !== 'pdf' &&
+          activeTab?.kind !== 'sketch' &&
+          activeTab?.kind !== 'service' && (
+            <>
+              <div
+                className="resizer"
+                onMouseDown={(e) => startSidebarResize('right', e)}
               />
-            </aside>
-          </>
-        )}
+              <aside
+                className="sidebar sidebar-right"
+                style={{ width: rightWidth }}
+              >
+                <RightSidebar
+                  vaultIndex={vaultIndex}
+                  activeNote={activeNoteRecord}
+                  backlinks={activeBacklinks}
+                  unlinkedMentions={unlinkedMentions}
+                  theme={settings.theme}
+                  activeTab={rightTab}
+                  onTabChange={setRightTab}
+                  ragExternalQuery={ragExternalQuery}
+                  onOpenNoteAtLine={(rel, line, col) =>
+                    void openNote(rel, { line, col })
+                  }
+                  onNavigateLink={(target, heading) =>
+                    void handleNavigateLink(target, heading)
+                  }
+                  onLinkMention={(m) => void handleLinkMention(m)}
+                  onSelectGraphNode={(node) => void handleSelectGraphNode(node)}
+                  onInsertWikilink={handleInsertWikilinkFromRag}
+                  onNotify={pushToast}
+                />
+              </aside>
+            </>
+          )}
       </div>
 
       <StatusBar
@@ -1210,7 +1759,9 @@ export const App: React.FC = () => {
           settings.snippetsEnabled ? parsedHsnips?.snippets.length ?? 0 : 0
         }
         onToggleDiagnostics={
-          activeRelPath ? () => setShowDiagnostics((v) => !v) : undefined
+          activeRelPath && activeDiagnostics.length >= 0
+            ? () => setShowDiagnostics((v) => !v)
+            : undefined
         }
       />
 
@@ -1271,9 +1822,7 @@ export const App: React.FC = () => {
       <PromptModal
         open={promptState !== null}
         title={
-          promptState?.kind === 'folder'
-            ? '新建文件夹'
-            : '新建 Typst 笔记'
+          promptState?.kind === 'folder' ? '新建文件夹' : '新建 Typst 笔记'
         }
         placeholder={
           promptState?.kind === 'folder'

@@ -207,6 +207,20 @@ export class VaultService {
           name: entry.name,
           relPath,
         });
+      } else if (entry.isFile() && /\.cif$/i.test(entry.name)) {
+        files.push({
+          type: 'file',
+          fileKind: 'cif',
+          name: entry.name,
+          relPath,
+        });
+      } else if (entry.isFile() && /\.ipynb$/i.test(entry.name)) {
+        files.push({
+          type: 'file',
+          fileKind: 'ipynb',
+          name: entry.name,
+          relPath,
+        });
       }
     }
 

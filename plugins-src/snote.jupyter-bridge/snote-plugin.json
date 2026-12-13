@@ -1,0 +1,12 @@
+{
+  "id": "snote.jupyter-bridge",
+  "name": "Jupyter Lab 工作台集成",
+  "version": "1.0.0",
+  "publisher": "SNote Official",
+  "description": "兼容本地 Jupyter Lab / Notebook 服务，自动捕获控制台鉴权 token 链接并在 SNote 分栏中内嵌交互笔记本、符号计算与可视化输出。",
+  "kind": "jupyter",
+  "defaultUrl": "http://127.0.0.1:8888/lab",
+  "startCommand": "jupyter lab --no-browser --port=8888 --notebook-dir=\"${vault}\"",
+  "fileAssociations": [".ipynb"],
+  "buildScript": "build.mjs"
+}

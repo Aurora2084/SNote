@@ -16,6 +16,7 @@ import {
   PenTool,
   Pencil,
   RefreshCw,
+  Server,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -36,6 +37,9 @@ interface FileExplorerProps {
   onOpenNote: (relPath: string) => void;
   onOpenPdf: (relPath: string) => void;
   onOpenSketch: (relPath: string) => void;
+  onOpenCifFile: (relPath: string) => void;
+  onOpenIpynbFile: (relPath: string) => void;
+  onOpenServices: () => void;
   onCreateNote: (parentFolder?: string) => void;
   onCreateFolder: (parentFolder?: string) => void;
   onCreateSketch: () => void;
@@ -67,6 +71,9 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   onOpenNote,
   onOpenPdf,
   onOpenSketch,
+  onOpenCifFile,
+  onOpenIpynbFile,
+  onOpenServices,
   onCreateNote,
   onCreateFolder,
   onCreateSketch,
@@ -228,13 +235,22 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
 
       const isPdf = node.fileKind === 'pdf';
       const isSketch = node.fileKind === 'sketch';
+      const isCif = node.fileKind === 'cif';
+      const isIpynb = node.fileKind === 'ipynb';
       const displayName = isPdf
         ? node.name.replace(/\.pdf$/i, '')
         : isSketch
           ? node.name.replace(/\.sketch\.json$/i, '')
-          : getBaseNameNoExt(node.relPath);
+          : isCif
+            ? node.name.replace(/\.cif$/i, '')
+            : isIpynb
+              ? node.name.replace(/\.ipynb$/i, '')
+              : getBaseNameNoExt(node.relPath);
 
-      const noteRec = !isPdf && !isSketch ? notesMap[node.relPath] : undefined;
+      const noteRec =
+        !isPdf && !isSketch && !isCif && !isIpynb
+          ? notesMap[node.relPath]
+          : undefined;
       const linkCount = noteRec
         ? noteRec.outgoingLinks.length + (backlinksMap[node.relPath]?.length ?? 0)
         : 0;
@@ -249,7 +265,11 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
               ? onOpenPdf(node.relPath)
               : isSketch
                 ? onOpenSketch(node.relPath)
-                : onOpenNote(node.relPath)
+                : isCif
+                  ? onOpenCifFile(node.relPath)
+                  : isIpynb
+                    ? onOpenIpynbFile(node.relPath)
+                    : onOpenNote(node.relPath)
           }
           onDoubleClick={() => startRename(node)}
           onContextMenu={(e) => {
@@ -262,6 +282,8 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
             <BookOpen size={13} style={{ flexShrink: 0, color: 'var(--amber)' }} />
           ) : isSketch ? (
             <PenTool size={13} style={{ flexShrink: 0, color: 'var(--success)' }} />
+          ) : isCif || isIpynb ? (
+            <Server size={13} style={{ flexShrink: 0, color: 'var(--accent-text)' }} />
           ) : (
             <FileText size={13} style={{ flexShrink: 0, opacity: 0.72 }} />
           )}
@@ -285,6 +307,10 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
                 <span className="tree-badge-pdf">PDF</span>
               ) : isSketch ? (
                 <span className="tree-badge-sketch">SVG</span>
+              ) : isCif ? (
+                <span className="tree-badge-cif">CIF</span>
+              ) : isIpynb ? (
+                <span className="tree-badge-cif">IPYNB</span>
               ) : linkCount > 0 ? (
                 <span className="tree-link-count">[{linkCount}]</span>
               ) : null}
@@ -340,6 +366,13 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
             onClick={onOpenGraph}
           >
             <GitFork size={14} />
+          </button>
+          <button
+            className="icon-btn icon-btn-sm"
+            title="本地端口服务工作台 (CIF 晶体查看器 / Jupyter)"
+            onClick={onOpenServices}
+          >
+            <Server size={14} />
           </button>
         </div>
 

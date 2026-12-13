@@ -2,8 +2,13 @@
 node_modules/
 dist/
 dist-electron/
+dist-plugins/
 public/pdfjs/
 release/
+/promo-video/
+/.snote-dev-plugins/
+/plugins/
+/extensions/
 
 # Installed runtime binaries & portable workspace directories at repo root
 /SNote.exe
@@ -33,3 +38,5 @@ release/
 *.log
 .DS_Store
 Thumbs.db
+__pycache__/
+*.py[cod]

@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { AppSettings } from '../shared/types';
+import type { AppSettings, LocalServicePreset } from '../shared/types';
+
+export const DEFAULT_SERVICE_PRESETS: LocalServicePreset[] = [];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   lastVault: null,
@@ -16,6 +18,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ragApiKey: '',
   ragEmbeddingModel: '',
   ragChatModel: 'deepseek-flash',
+  servicePresets: [],
+  disabledPluginIds: [],
 };
 
 export class SettingsService {
@@ -46,6 +50,12 @@ export class SettingsService {
             : DEFAULT_SETTINGS.ragChatModel,
         recentVaults: Array.isArray(parsed.recentVaults)
           ? parsed.recentVaults.slice(0, 10)
+          : [],
+        servicePresets: Array.isArray(parsed.servicePresets)
+          ? parsed.servicePresets
+          : [],
+        disabledPluginIds: Array.isArray(parsed.disabledPluginIds)
+          ? parsed.disabledPluginIds
           : [],
       };
     } catch {

@@ -1,0 +1,12 @@
+{
+  "id": "snote.cif-viewer",
+  "name": "CIF 3D 晶体结构查看器",
+  "version": "1.0.0",
+  "publisher": "SNote Official",
+  "description": "外挂式纯 Python 零依赖 CIF → HTML 3D 晶体结构查看器，支持一般三斜晶系解析、1×1×1/2×2×2 超胞、多视角与独立 HTML 导出。",
+  "kind": "cif",
+  "defaultUrl": "http://127.0.0.1:8765",
+  "startCommand": "python \"${pluginDir}/cif_viewer_server.py\" --port 8765 --vault \"${vault}\"",
+  "fileAssociations": [".cif"],
+  "buildScript": "build.mjs"
+}

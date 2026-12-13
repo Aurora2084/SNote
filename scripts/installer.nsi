@@ -54,7 +54,7 @@ Section "Install" SecMain
   ; Copy program runtime files (overwrite cleanly on upgrade)
   SetOverwrite on
   SetOutPath "$INSTDIR"
-  File /r /x "note" /x "hsnips" /x "rag" /x "data" "${SOURCE_DIR}\*.*"
+  File /r /x "note" /x "hsnips" /x "rag" /x "data" /x "plugins" "${SOURCE_DIR}\*.*"
 
   ; Seed user-facing portable directories without overwriting existing user files
   SetOverwrite off
@@ -64,6 +64,8 @@ Section "Install" SecMain
   File /nonfatal /r "${SOURCE_DIR}\hsnips\*.*"
   SetOutPath "$INSTDIR\rag"
   File /nonfatal /r "${SOURCE_DIR}\rag\*.*"
+  SetOutPath "$INSTDIR\plugins"
+  File /nonfatal /r "${SOURCE_DIR}\plugins\*.*"
   SetOutPath "$INSTDIR\data"
   File /nonfatal /r "${SOURCE_DIR}\data\*.*"
 
@@ -125,19 +127,22 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\locales"
   RMDir /r "$INSTDIR\resources"
   RMDir /r "$INSTDIR\bin"
+  RMDir /r "$INSTDIR\extensions"
   RMDir /r "$INSTDIR\data"
 
   ${If} ${Silent}
     RMDir /r "$INSTDIR\note"
     RMDir /r "$INSTDIR\hsnips"
     RMDir /r "$INSTDIR\rag"
+    RMDir /r "$INSTDIR\plugins"
     RMDir "$INSTDIR"
   ${Else}
-    MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除安装目录中的笔记库 (note)、片段库 (hsnips) 和 RAG 索引 (rag)？" /SD IDNO IDYES delete_user_data IDNO keep_user_data
+    MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除安装目录中的笔记库 (note)、片段库 (hsnips)、已装插件 (plugins) 和 RAG 索引 (rag)？" /SD IDNO IDYES delete_user_data IDNO keep_user_data
     delete_user_data:
       RMDir /r "$INSTDIR\note"
       RMDir /r "$INSTDIR\hsnips"
       RMDir /r "$INSTDIR\rag"
+      RMDir /r "$INSTDIR\plugins"
       RMDir "$INSTDIR"
       Goto done_uninstall
     keep_user_data:

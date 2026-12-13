@@ -5,14 +5,17 @@
   "main": "dist-electron/main.js",
   "scripts": {
     "build:icon": "node scripts/build-icon.mjs",
+    "build:plugins": "node scripts/build-plugins.mjs",
+    "plugin:create": "node scripts/create-plugin.mjs",
     "build:electron": "node scripts/build-electron.mjs",
     "build:renderer": "vite build",
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && npm run build:electron && npm run build:renderer",
     "dev": "node scripts/dev.mjs",
     "start": "npm run build && electron .",
-    "package": "npm run build && node scripts/package-portable.mjs",
+    "package": "npm run build:plugins && npm run build && node scripts/package-portable.mjs",
     "package:installer": "npm run package && node scripts/build-installer.mjs",
+    "build:all": "node scripts/build-all.mjs",
     "test": "vitest run"
   },
   "dependencies": {
