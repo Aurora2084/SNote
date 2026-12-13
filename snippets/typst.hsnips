@@ -1,0 +1,1267 @@
+# == Typst snippets ==
+# 与 markdown.hsnips / latex.hsnips 保持同一套触发器、占位符与优先级, 只把 LaTeX 写法
+# 换成 Typst 写法 (This file mirrors latex.hsnips; only the Typst-specific differences
+# are listed below).
+#
+# 文件名必须是 typst.hsnips —— HyperSnips 按 <文件名>.hsnips == VS Code 语言 ID 加载,
+# 而 .typ 的语言 ID 是 typst (typ.hsnips 永远不会生效).
+#
+#   1. 数学模式 (math mode): 行内 $x$, 行间 $ x $ (前后各留一个空格/换行).
+#      Typst 没有 equation / aligned 环境: 多行公式就写在同一个 $ ... $ 里,
+#      用 & 对齐、用 \ 换行 (本文件里写成 \\, 见第 6 条).
+#   2. 分数: Typst 原生支持 a/b; 需要竖排分数时才用 frac(a, b). 因此删除了
+#      latex.hsnips 的两条分数正则片段 (Fraction no () / Fraction with ()).
+#   3. 字体/花体是函数: bold() italic() upright() cal() frak() bb() sans() mono()
+#      serif() scr(); 直立的多字母文本直接写 "text" (引号内原样显示).
+#   4. 希腊字母 (alpha, beta, ... Omega) 和 RR NN ZZ QQ CC 是 Typst 内置符号名,
+#      直接输入即可, 所以删除了 latex 版的 greek / mathbb / log / Pr 等空片段.
+#   5. Typst 0.15 的重命名 (本文件采用新名字, tinymist 0.15.8 实测通过):
+#         sect -> inter          sect.sq -> inter.sq      angle.l/r -> chevron.l/r
+#         dot.circle -> dot.o    plus.circle -> plus.o    minus.circle -> minus.o
+#         times.circle -> times.o                          hbar -> planck
+#         diff -> partial        setminus -> without       propto -> prop
+#         pm -> plus.minus       mp -> minus.plus          oo -> infinity
+#      Typst 原生简写 -> => <= >= != << >> ... ~ 不再被覆盖 (latex 版这些片段已删除).
+#   6. 反斜杠沿用 latex.hsnips 的双写约定: 文件中写 \\ 得到输出里的一个 \ (Typst 换行).
+#   7. 字面 $ 直接写 $, 但后面不能紧跟字母或数字 (会被 VS Code 当成变量/占位符);
+#      确需紧随时写成 \$ . 在 ${n:默认值} 内部的字面 } 必须写成 \} .
+#   8. 本引擎的 escapeString 先转义 " 再转义 \, 所以**片段正文 (文本行) 里出现双引号
+#      会让整个文件无法解析**. 需要输出 " 时一律写成 JS 代码块, 例如
+#          ``rv = q("${1}") + "$0";``        (q(s) = '"' + s + '"', 见 global 段)
+#      同理, 默认值里也不要写 " (描述字符串里的 " 会截断 header).
+#   9. Typst 里凡是能不用引号的地方就不用: mat/vec 的定界符直接给符号名
+#      (bracket.l / bar.v / paren.l), op(...) 写成 #op[...] .
+#  10. 行间公式片段 (dm/eqt/bigmin/...) 是多行的, VS Code 会按当前缩进自动对齐.
+#
+# 触发器相对 latex.hsnips 的变动 (triggers added / dropped):
+#   新增: frac (+ // 仍是"选中内容作分子")
+#         ket / bra (静态版; latex 版只有后缀正则)
+#         lbl  代替 tag (\tag 在 Typst 里不存在; 标签写成 $ ... $ <eq> 再用 @eq 引用)
+#   删除 (Typst 原生支持或无对应语义):
+#         两条分数正则 (a/b 本身就是分数)
+#         greek / 函数名 / quad / log / Pr 等"原样输出"的空片段
+#         RR NN ZZ QQ CC (Typst 内置这些符号名)
+#         -> => >= <= != >> << 以及 ------ 之类的 Typst 原生简写 (不再覆盖)
+#         bot|top|dagger 正则、\ln ?ot 正则、`(})(\d)\2`(LaTeX 遗留的补字片段)
+#   latex 版的 tes_matrix() 没有被任何片段引用, 也未移植.
+#
+# 每个片段都经过两类校验 (tools/typst-check.mjs):
+#   (a) 引擎级: 复刻 orangex4.hsnips 0.4.8 的 parser/completion, 确认 172 个普通触发器
+#       都能被自己 (而不是更早/更高优先级的片段) 触发, JS 代码块可编译, 无未知变量;
+#   (b) 语义级: 把每个片段的展开结果 (253 段) 送进 tinymist 0.15 这个真 Typst 编译器编译,
+#       并用 tools/typst-preview.mjs 渲染成 PNG 目视核对 (字号/上下标/定界符/算子间距).
+
+global
+// ---------------------------------------------------------------------------
+// Typst 版矩阵/表格生成器 (对应 latex.hsnips 的 gen_matrix / createTable)
+// ---------------------------------------------------------------------------
+// q(s): Typst 的字符串字面量 "s".
+// 注意: 本引擎的 escapeString 先转义 " 再转义 \, 所以**文本块里出现 " 会让整个文件
+// 的 JS 编译失败**; 凡是要在输出里出现双引号的地方都走 JS 代码块 (代码块不经过转义).
+function q(s) {
+	return '"' + s + '"';
+}
+
+function matDelim(k) {
+	// b -> [...], v -> |...|, p -> (...)
+	// 用符号名 (bracket.l / bar.v / paren.l) 而不是字符串 "[" ,
+	// 这样输出里不会出现双引号 (见 q() 上面的说明).
+	return k === "b" ? "bracket.l" : k === "v" ? "bar.v" : "paren.l";
+}
+
+function typstMat(k, body) {
+	return "mat(delim: " + matDelim(k) + ", " + body + ")";
+}
+
+// nrow x ncol, 单元格依次是 $1 $2 ... (列用逗号, 行用分号)
+function gen_matrix(nrow, ncol) {
+	let rows = [];
+	let order = 1;
+	for (let i = 0; i < nrow; i++) {
+		let cells = [];
+		for (let j = 0; j < ncol; j++) {
+			cells.push("$" + order);
+			order++;
+		}
+		rows.push(cells.join(", "));
+	}
+	return rows.join(";\n  ");
+}
+
+// vec() 的每一行就是一个逗号参数 (不能用分号, 分号是 mat 的语法)
+function gen_vec(len) {
+	let cells = [];
+	let n = Number(len);
+	for (let i = 1; i <= n; i++) {
+		cells.push("$" + i);
+	}
+	return cells.join(", ");
+}
+
+// 转置填充 (列优先)
+function gen_matrix_transposed(nrow, ncol) {
+	let rows = [];
+	for (let i = 0; i < nrow; i++) {
+		let cells = [];
+		for (let j = 0; j < ncol; j++) {
+			cells.push("$" + (i + j * nrow + 1));
+		}
+		rows.push(cells.join(", "));
+	}
+	return rows.join(";\n  ");
+}
+
+// 每个单元格都是 $1 (镜像同一个占位符)
+function gen_matrix_same(len) {
+	let rows = [];
+	let n = Number(len);
+	for (let i = 0; i < n; i++) {
+		rows.push(new Array(n).fill("$1").join(", "));
+	}
+	return rows.join(";\n  ");
+}
+
+// #table(columns: n, [..], ...) , 单元格依次是 $1 $2 ...
+function gen_table(rows, cols) {
+	let out = "#table(\n  columns: " + cols + ",\n";
+	let order = 1;
+	for (let i = 0; i < rows; i++) {
+		let cells = [];
+		for (let j = 0; j < cols; j++) {
+			cells.push("[$" + order + "]");
+			order++;
+		}
+		out += "  " + cells.join(", ") + ",\n";
+	}
+	return out + ")";
+}
+endglobal
+
+
+# == Fraction ==
+
+snippet // "Fraction (选中内容作分子)" iAm
+frac(${VISUAL}, $1)$0
+endsnippet
+
+snippet frac "Fraction" iAm
+frac($1, $2)$0
+endsnippet
+
+
+# == Hat / Accent Operation ==
+
+# ==== Auto Capture (后缀式) ====
+
+snippet `(\\?[a-zA-Z]\w*)(hbar|BAR)` "overline: xhbar -> overline(x)" iAm
+overline(``rv = m[1]``)
+endsnippet
+
+snippet `(\\?[a-zA-Z]\w*)(htd|TD)` "tilde: xtd -> tilde(x)" iAm
+tilde(``rv = m[1]``)
+endsnippet
+
+snippet `(\\?[a-zA-Z]\w*)(hat|HAT)` "hat: xhat -> hat(x)" iAm
+hat(``rv = m[1]``)
+endsnippet
+
+snippet `(\\?[a-zA-Z]\w*)(hvec)` "vector: xhvec -> arrow(x)" iAm
+arrow(``rv = m[1]``)
+endsnippet
+
+snippet `(\\?[a-zA-Z]\w*)(rta)` "overrightarrow: xrta -> arrow(x)" iAm
+arrow(``rv = m[1]``)
+endsnippet
+
+snippet `(\\?[a-zA-Z]\w*)(dot)` "dot: xdot -> dot(x)" iAm
+dot(``rv = m[1]``)
+endsnippet
+
+priority 1000
+snippet `(\\?[a-zA-Z]\w*)(hdd)` "ddot: xhdd -> diaer(x)" iAm
+diaer(``rv = m[1]``)
+endsnippet
+
+# ==== Static ====
+
+snippet hbar "hbar (planck)" iAm
+planck$0
+endsnippet
+
+snippet bar "bar / overline" iAm
+overline($1)$0
+endsnippet
+
+snippet hat "hat" iAm
+hat($1)$0
+endsnippet
+
+snippet hsq "root(n, x)" iAm
+root(${1:n}, ${2:x})$0
+endsnippet
+
+
+# == Superscript Operation ==
+
+snippet invs "inverse" iAm
+^(-1)$0
+endsnippet
+
+snippet dig "degree" iAm
+degree$0
+endsnippet
+
+priority 10000
+snippet TR "transpose" iAm
+``rv = "^" + q("T") + "$0";``
+endsnippet
+
+snippet CL "complement" iAm
+^complement$0
+endsnippet
+
+snippet R+ "R_0^+" iAm
+RR_0^+$0
+endsnippet
+
+snippet pow "power" iAm
+^${1:2}$0
+endsnippet
+
+snippet tp "to the ... power" iAm
+^${1:2}$0
+endsnippet
+
+snippet sr "square" iAm
+^2$0
+endsnippet
+
+
+# == Subscript Operation ==
+
+snippet td "subscript" iAm
+_${1}$0
+endsnippet
+
+snippet sb "subscript (default 2)" iAm
+_${1:2}$0
+endsnippet
+
+snippet `([A-Za-z])(\d)` "auto subscript: x2 -> x_2" iAm
+``rv = m[1] + "_" + m[2]``
+endsnippet
+
+priority 100
+snippet `([A-Za-z])_(\d{2})` "auto subscript: x_12 -> x_(12)" iAm
+``rv = m[1] + "_(" + m[2] + ")$0"``
+endsnippet
+
+priority 100
+snippet `([A-Za-z])S(\d)` "auto subscript: xS1 -> x_(1)" iAm
+``rv = m[1] + "_(" + m[2] + ")$0"``
+endsnippet
+
+priority 60
+snippet `\b(?<!\\)([A-Za-z}])([a-z])\2` "auto subscript: xaa -> x_a" iAm
+``rv = m[1] + "_" + m[2].substring(0, 1)``
+endsnippet
+
+priority 60
+snippet `\b(?<!\\)([A-Za-z}])S([a-z])\2` "auto subscript: xSaa -> x_(a)" iAm
+``rv = m[1] + "_(" + m[2].substring(0, 1) + ")$0"``
+endsnippet
+
+priority 60
+snippet `(alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|omicron|pi|rho|sigma|tau|upsilon|phi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega)([a-z])\2` "greek auto subscript: alphaff -> alpha_f" iAm
+``rv = m[1] + "_" + m[2].substring(0, 1)``
+endsnippet
+
+
+# == Font / Variant Operation ==
+
+# ==== Static ====
+
+snippet txt "text" iAm
+``rv = q("${1}") + "$0";``
+endsnippet
+
+snippet tit "italic text" iAm
+``rv = "italic(" + q("${1}") + ")$0";``
+endsnippet
+
+priority 150
+snippet mcal "mathcal" Am
+cal(${1})$0
+endsnippet
+
+priority 150
+snippet mbb "mathbb" Am
+bb(${1})$0
+endsnippet
+
+priority 150
+snippet mbf "mathbf" Am
+bold(${1})$0
+endsnippet
+
+priority 150
+snippet mbm "boldsymbol" Am
+bold(${1})$0
+endsnippet
+
+snippet KK "^K" iAm
+``rv = "^" + q("K") + "$0";``
+endsnippet
+
+snippet TT "^T" iAm
+``rv = "^" + q("T") + "$0";``
+endsnippet
+
+snippet HH "^H" iAm
+``rv = "^" + q("H") + "$0";``
+endsnippet
+
+snippet 0bm "0 bold" iAm
+bold(0)
+endsnippet
+
+snippet 1bm "1 bold" iAm
+bold(1)
+endsnippet
+
+# ==== Dynamic (后缀式) ====
+
+priority 100
+snippet `(\\?[a-zA-Z]\w*)(bf|BF)` "bold: xbf -> bold(x)" iAm
+bold(``rv = m[1]``)
+endsnippet
+
+priority 100
+snippet `(\\?[a-zA-Z]\w*)(bm|BM)` "bold: xbm -> bold(x)" iAm
+bold(``rv = m[1]``)
+endsnippet
+
+priority 100
+snippet `(\\?[a-zA-Z]\w*)(bs)` "bold symbol: xbs -> bold(x)" iAm
+bold(``rv = m[1]``)
+endsnippet
+
+priority 100
+snippet `(\\?[a-zA-Z]\w*)(sf)` "sans: xsf -> sans(x)" iAm
+sans(``rv = m[1]``)
+endsnippet
+
+priority 100
+snippet `(\\?[a-zA-Z]\w*)(frak)` "frak: xfrak -> frak(x)" iAm
+frak(``rv = m[1]``)
+endsnippet
+
+priority 100
+snippet `(\\?[a-zA-Z]\w*)(cal)` "cal: xcal -> cal(X)" iAm
+cal(``rv = m[1].toUpperCase()``)
+endsnippet
+
+priority 100
+snippet `(?<!\\)\b([a-zA-Z]+)(rm)` "upright: xrm -> upright(x)" iAm
+upright(``rv = m[1]``)
+endsnippet
+
+priority 100
+snippet `(?<!\\)\b([a-zA-Z]+)(opn)` "operatorname: xopn -> op(x)" iAm
+``rv = "op(" + q(m[1]) + ")";``
+endsnippet
+
+priority 100
+snippet `(\\?[a-zA-Z]\w*)(bb)` "bb: xbb -> bb(x)" iAm
+bb(``rv = m[1]``)
+endsnippet
+
+
+# == Auto Symbol ==
+
+snippet inf "infinity" iAmm
+oo
+endsnippet
+
+snippet <> "diamond" iA
+diamond
+endsnippet
+
+snippet ... "cdots" iAm
+dots.h.c
+endsnippet
+
+snippet `(\d\d+)\.\.` "0, 1, 2, ..., n" iAm
+``rv = m[1].split('').map((d) => "${1:_}" + d + "${2:, }").join('')``dots.h.c${3:${2:, }${1:_}n}
+endsnippet
+
+snippet `(\d\d+),` "0, 1, 2, ..." iAm
+``rv = m[1].split('').map((d) => "${1:_}" + d).join("${2:, }")``
+endsnippet
+
+priority 101
+snippet `(?<=[-+])\s*\.\.\.` "smart cdots" imA
+ dots.h.c 
+endsnippet
+
+priority 101
+snippet `(?<=,)(\s*)\.\.\.` "smart ldots" imA
+ dots.h 
+endsnippet
+
+snippet ** "dot multiply" iAm
+dot.op
+endsnippet
+
+snippet +- "pm" iAm
+plus.minus
+endsnippet
+
+snippet -+ "mp" iAm
+minus.plus
+endsnippet
+
+priority 150
+snippet odot "odot" iAm
+dot.o
+endsnippet
+
+priority 101
+snippet xx "times" iAm
+times
+endsnippet
+
+snippet eps "epsilon (lunate)" iAm
+epsilon.alt
+endsnippet
+
+priority 100
+snippet veps "varepsilon" iAm
+epsilon
+endsnippet
+
+priority 100
+snippet vph "varphi" iAm
+phi
+endsnippet
+
+snippet vep "varepsilon" iAm
+epsilon
+endsnippet
+
+priority 100
+snippet ell "ell" iAm
+ell
+endsnippet
+
+snippet bin "binom" iAm
+binom($1, $2)$0
+endsnippet
+
+snippet oth "otherwise" iAm
+``rv = q("otherwise") + "$0";``
+endsnippet
+
+snippet star "star superscript" iAm
+^*$0
+endsnippet
+
+snippet `(?<!\\)(oint|iiint|iint|int)` "integral" iAm
+``
+rv = { "oint": "integral.cont", "iiint": "integral.triple", "iint": "integral.double", "int": "integral" }[m[1]];
+``
+endsnippet
+
+snippet argmin "argmin" iAm
+#math.op(limits: true)[argmin]_${1}$0
+endsnippet
+
+snippet argmax "argmax" iAm
+#math.op(limits: true)[argmax]_${1}$0
+endsnippet
+
+snippet `(?<!\\)(arsinh|arcosh|artanh|arcsinh|arccosh|arctanh)` "area hyperbolic function" iAm
+``rv = "op(" + q(m[1]) + ")" ;``
+endsnippet
+
+snippet notin "not in" iAm
+in.not
+endsnippet
+
+
+# ==== Space / Logic Symbol ====
+
+snippet empty "empty set" iAm
+nothing
+endsnippet
+
+priority 100
+snippet inn "in" iAm
+in
+endsnippet
+
+snippet sse "subseteq" iAm
+subset.eq
+endsnippet
+
+snippet sqs "sqsubseteq" iAm
+subset.eq.sq
+endsnippet
+
+snippet tto "to" iAm
+arrow.r
+endsnippet
+
+priority 100
+snippet ott "leftarrow" iAm
+arrow.l
+endsnippet
+
+priority 200
+snippet `(?<!\\)(cap|cup|lnot|oplus|ominus|otimes|sqcap|sqcup|vdash)` "logic/set operator" iAm
+``
+rv = { "cap": "inter", "cup": "union", "lnot": "not", "oplus": "plus.o", "ominus": "minus.o", "otimes": "times.o", "sqcap": "inter.sq", "sqcup": "union.sq", "vdash": "tack.r" }[m[1]];
+``
+endsnippet
+
+snippet !> "mapsto" iAm
+arrow.r.bar
+endsnippet
+
+snippet =< "implied by" iAm
+arrow.l.double.long
+endsnippet
+
+priority 200
+snippet iff "if and only if" iAm
+arrow.l.r.double.long
+endsnippet
+
+snippet EE "exists" iAm
+exists
+endsnippet
+
+snippet AA "forall" iAm
+forall
+endsnippet
+
+snippet bec "because" iAm
+because
+endsnippet
+
+snippet thr "therefore" iAm
+therefore
+endsnippet
+
+
+# ==== Probability ====
+
+snippet Var "Var" iAm
+#math.op[Var]
+endsnippet
+
+snippet Cov "Cov" iAm
+#math.op[Cov]
+endsnippet
+
+snippet Exp "expectation" iAm
+bb(E)
+endsnippet
+
+
+# ==== Compare Symbol ====
+
+snippet -- "setminus" iAm
+without
+endsnippet
+
+snippet dis "displaystyle" iAm
+display(${1})$0
+endsnippet
+
+snippet == "equivalent" iAm
+equiv
+endsnippet
+
+snippet sim "sim" iAm
+tilde.op
+endsnippet
+
+snippet `(?<!\\)sim ?eq` "simeq" iAm
+tilde.eq
+endsnippet
+
+snippet ~~ "approx" iAm
+approx
+endsnippet
+
+snippet ~= "cong" iAm
+approx.eq
+endsnippet
+
+
+# == Auto Environment ==
+
+# ==== Math Mode ====
+
+snippet lm "inline math" wA
+$${1}$$0
+endsnippet
+
+snippet dm "display math" wA
+$
+  ${1}
+$
+endsnippet
+
+snippet eqt "numbered equation" wA
+``
+rv = '#math.equation(block: true, numbering: "(1)", $ ${1} $) <${2:eq}>$0';
+``
+endsnippet
+
+snippet eqs "equation with label" wA
+$
+  ${1}
+$ <${2:eq}>
+endsnippet
+
+# ==== Common ====
+
+snippet case "cases" iAm
+cases(${1:1} & #text[if] ${2:x > 0}, ${3:0} & #text[otherwise])$0
+endsnippet
+
+snippet ali "aligned" iAm
+$
+  ${1} &= ${2} \\
+  ${3} &= ${4}
+$
+endsnippet
+
+
+# == Auto Adaptive Close ==
+
+snippet ceil "ceil" iAm
+ceil($1)$0
+endsnippet
+
+snippet floor "floor" iAm
+floor($1)$0
+endsnippet
+
+priority 100
+snippet @) "lr( )" Aim
+lr((${1}))$0
+endsnippet
+
+priority 100
+snippet @| "lr| |" Aim
+lr(|${1}|)$0
+endsnippet
+
+priority 100
+snippet @\ "lr. |_y" Aim
+lr(#none ${1}|)_{${2}}$0
+endsnippet
+
+priority 100
+snippet @} "lr{ }" Aim
+lr({${1}})$0
+endsnippet
+
+priority 100
+snippet set "{ }" Aim
+{ ${1} }$0
+endsnippet
+
+priority 100
+snippet @] "lr[ ]" Aim
+lr([${1}])$0
+endsnippet
+
+priority 100
+snippet @> "lr< >" iAm
+lr(chevron.l ${1} chevron.r)$0
+endsnippet
+
+priority 200
+snippet norm "norm" iAm
+norm($1)$0
+endsnippet
+
+
+# == Snippet ==
+
+snippet lbl "equation label" wA
+<${1:eq}>$0
+endsnippet
+
+snippet xyb "Auto (x, y)" iAm
+(x, y)
+endsnippet
+
+snippet xyzb "Auto (x, y, z)" iAm
+(x, y, z)
+endsnippet
+
+priority 100
+snippet `\b([a-zA-Z])n(\d)` "x[n+1]" iAm
+``
+rv = m[1] + "_(${1:n}+" + m[2] + ")$0";
+``
+endsnippet
+
+snippet rij "mrij" iAm
+(${1:x}_${2:n})_(${3:$2} in ${4:NN})$0
+endsnippet
+
+priority 200
+snippet abs "absolute value" iAm
+abs($1)$0
+endsnippet
+
+snippet vert "vert" iAm
+bar.v$0
+endsnippet
+
+snippet langle "chevron.l" iAm
+chevron.l$0
+endsnippet
+
+snippet rangle "chevron.r" iAm
+chevron.r$0
+endsnippet
+
+snippet beg "begin{} / end{}" bA
+#${1:block}[
+  ${2}
+]$0
+endsnippet
+
+
+# == N Series ==
+
+priority 100
+snippet comma "comma" iAm
+${1:alpha}_1, ${1:alpha}_2, dots.h.c, ${1:alpha}_${2:n}$0
+endsnippet
+
+priority 100
+snippet plus "plus" iAm
+${1:k}_1 ${2:alpha}_1 + ${1:k}_2 ${2:alpha}_2 + dots.h.c + ${1:k}_${3:n} ${2:alpha}_${3:n}$0
+endsnippet
+
+snippet `\b([ijk])=n` "i = 1, 2, ..., n" iAm
+``
+rv = m[1] + " = 1, 2, dots.h.c, n";
+``
+endsnippet
+
+
+# == Common Operator Snippet ==
+
+snippet taylor "taylor" iAm
+sum_(${1:k}=${2:0})^${3:oo} ${4:c_$1} (x-a)^$1 $0
+endsnippet
+
+snippet lim "limit" iAm
+lim_(${1:x} -> ${2:oo})$0
+endsnippet
+
+snippet prod "product" iAm
+product_(${1:n=${2:1}})^${3:oo} ${4:${VISUAL}}$0
+endsnippet
+
+snippet part "d/dx" iAm
+(partial ${1:V})/(partial ${2:x})$0
+endsnippet
+
+snippet ppar "d2/dx2" iAm
+(partial^2 ${1:V})/(partial ${2:x}^2)$0
+endsnippet
+
+priority 300
+snippet diff "d/dx" iAm
+(dif ${1:y})/(dif ${2:x})$0
+endsnippet
+
+priority 400
+snippet 2diff "d2/dx2" iAm
+(dif^2 ${1:y})/(dif ${2:x}^2)$0
+endsnippet
+
+priority 400
+snippet 3diff "d3/dx3" iAm
+(dif^3 ${1:y})/(dif ${2:x}^3)$0
+endsnippet
+
+priority 300
+snippet `dd` "differential d" iAm
+dif$0
+endsnippet
+
+priority 100
+snippet buu "bigcup" iAm
+union.big_(${1:i in ${2:I}})$0
+endsnippet
+
+priority 100
+snippet bnn "bigcap" iAm
+inter.big_(${1:i in ${2:I}})$0
+endsnippet
+
+priority 100
+snippet dint "integral" iAm
+integral_(${1:-oo})^(${2:oo}) ${3} dif ${4:x}$0
+endsnippet
+
+priority 200
+snippet `c(o|n)?(l|n)?(b|c)?int` "integral" iAm
+``
+let isO = m[1] == "o";
+let b = m[3] == "b" ? 2 : (m[3] == "c" ? 3 : 1);
+let sym = "integral";
+let lim = "_{${1:-oo}}^{${2:oo}}";
+let v = "x";
+if (isO) { sym = "integral.cont"; lim = "_{${1:C}}"; v = "s"; }
+if (b == 2) { sym = "integral.double"; lim = "_{${1:R}}"; v = "A"; }
+if (b == 3) { sym = "integral.triple"; lim = "_{${1:V}}"; v = "V"; }
+rv = sym + lim + " ${3} dif ${4:" + v + "}$0";
+``
+endsnippet
+
+priority 100
+snippet `(?<![A-Za-z])(rank|trace|svd|eye|ones|orth|rows|cols|zeros|diag|rref|hstack|vstack|nullspace|eigen|dim|lcm|gcd|atan2|softmax|eig|sign|const)` "math function" iAm
+``rv = "op(" + q(m[1]) + ")" ;``
+endsnippet
+
+
+# == Big Snippet ==
+
+snippet bigdef "function definition" iAm
+$
+  ${1:f}: ${2:RR} &-> ${3:RR} \\
+  ${4:x} &|-> ${1:f}(${4:x}) = ${5}
+$
+endsnippet
+
+priority 300
+snippet bigmin "optimization problem" iAm
+$
+  min &quad ${1:f(x)} \\
+  upright(s.t.) &quad ${2:g(x)} <= 0 \\
+                &quad ${3:h(x)} = 0
+$
+endsnippet
+
+priority 300
+snippet bigmax "optimization problem" iAm
+$
+  max &quad ${1:f(x)} \\
+  upright(s.t.) &quad ${2:g(x)} <= 0 \\
+                &quad ${3:h(x)} = 0
+$
+endsnippet
+
+priority 300
+snippet Argmin "argmin" iAm
+$
+  #math.op(limits: true)[argmin]_(${1:beta}) &quad ${2:f(x)} \\
+  upright(s.t.) &quad ${3:g(x) > 0}
+$
+endsnippet
+
+priority 300
+snippet Argmax "argmax" iAm
+$
+  #math.op(limits: true)[argmax]_(${1:beta}) &quad ${2:f(x)} \\
+  upright(s.t.) &quad ${3:g(x) > 0}
+$
+endsnippet
+
+snippet deff "function definition" iAm
+${1:f}: ${2:RR} -> ${3:RR}, ${4:x} |-> $0
+endsnippet
+
+snippet iid "independent and identical distribution" iAm
+``rv = "attach(tilde.op, t: " + q("i.i.d.") + ")$0";``
+endsnippet
+
+snippet defe "define equal" iAm
+eq.def$0
+endsnippet
+
+snippet deft "define triangleq" iAm
+colon.eq$0
+endsnippet
+
+
+# == Matrix ==
+
+# ==== Static ====
+
+snippet pmat "pmatrix" wm
+mat(${1})$0
+endsnippet
+
+snippet bmat "bmatrix" wm
+mat(delim: bracket.l, ${1})$0
+endsnippet
+
+snippet vecC "column vector" iAm
+vec(${1:x}_1, ${1:x}_2, dots.v, ${1:x}_${2:n})$0
+endsnippet
+
+snippet vecR "row vector" iAm
+(${1:x}_1, ${1:x}_2, dots.h.c, ${1:x}_${2:n})$0
+endsnippet
+
+priority 300
+snippet omis "omission matrix" iAm
+mat(${1:1}, ${2:1}, dots.h.c, ${4:1};
+    ${5:1}, ${6:1}, dots.h.c, ${8:1};
+    dots.v, dots.v, dots.down, dots.v;
+    ${13:1}, ${14:1}, dots.h.c, ${16:1})$0
+endsnippet
+
+priority 300
+snippet submat "submatrix" iAm
+mat(${1:a}_(11), ${1:a}_(12), dots.h.c, ${1:a}_(1 n);
+    ${1:a}_(21), ${1:a}_(22), dots.h.c, ${1:a}_(2 n);
+    dots.v, dots.v, dots.down, dots.v;
+    ${1:a}_(n 1), ${1:a}_(n 2), dots.h.c, ${1:a}_(n n))$0
+endsnippet
+
+priority 300
+snippet subplusmat "sum of matrices" iAm
+mat(${1:a}_(11) + ${2:b}_(11), ${1:a}_(12) + ${2:b}_(12), dots.h.c, ${1:a}_(1 n) + ${2:b}_(1 n);
+    ${1:a}_(21) + ${2:b}_(21), ${1:a}_(22) + ${2:b}_(22), dots.h.c, ${1:a}_(2 n) + ${2:b}_(2 n);
+    dots.v, dots.v, dots.down, dots.v;
+    ${1:a}_(n 1) + ${2:b}_(n 1), ${1:a}_(n 2) + ${2:b}_(n 2), dots.h.c, ${1:a}_(n n) + ${2:b}_(n n))$0
+endsnippet
+
+snippet jacobi "jacobian" iAm
+mat((partial ${1:f}_1)/(partial ${2:x}_1), (partial ${1:f}_1)/(partial ${2:x}_2), dots.h.c, (partial ${1:f}_1)/(partial ${2:x}_${3:n});
+    (partial ${1:f}_2)/(partial ${2:x}_1), (partial ${1:f}_2)/(partial ${2:x}_2), dots.h.c, (partial ${1:f}_2)/(partial ${2:x}_${3:n});
+    dots.v, dots.v, dots.down, dots.v;
+    (partial ${1:f}_${3:m})/(partial ${2:x}_1), (partial ${1:f}_${3:m})/(partial ${2:x}_2), dots.h.c, (partial ${1:f}_${3:m})/(partial ${2:x}_${3:n}))$0
+endsnippet
+
+# ==== Dynamic ====
+
+priority 300
+snippet `(b|p|v)mata([1-9])` "matrix with one repeated cell" iiAm
+``
+rv = typstMat(m[1], gen_matrix_same(m[2])) + "$0";
+``
+endsnippet
+
+priority 300
+snippet `(b|p|v)mat([1-9])` "matrix n x n" iiAm
+``
+rv = typstMat(m[1], gen_matrix(m[2], m[2])) + "$0";
+``
+endsnippet
+
+priority 2000
+snippet `(b|p|v)matr([1-9])` "matrix n x n (transposed fill)" iiAm
+``
+rv = typstMat(m[1], gen_matrix_transposed(m[2], m[2])) + "$0";
+``
+endsnippet
+
+priority 300
+snippet `vec([1-9])` "column vector" iiAm
+``
+rv = "vec(delim: bracket.l, " + gen_vec(m[1]) + ")$0";
+``
+endsnippet
+
+priority 300
+snippet `vecr([1-9])` "row vector" iiAm
+``
+rv = "mat(delim: bracket.l, " + gen_matrix(1, m[1]) + ")$0";
+``
+endsnippet
+
+
+# == General ==
+
+snippet box "box" 
+#box(stroke: ${1:0.5pt})[${2}]$0
+endsnippet
+
+priority 300
+snippet `table(\d)(\d)` "create table" wA
+``
+rv = gen_table(m[1], m[2]);
+``
+endsnippet
+
+
+# == Letter Aliases ==
+
+priority 100
+snippet ee "euler number" iAm
+upright(e)$0
+endsnippet
+
+priority 100
+snippet iu "imaginary unit" iAm
+upright(i)$0
+endsnippet
+
+snippet pto "propto" iAm
+prop
+endsnippet
+
+snippet parl "parallel" iAm
+parallel
+endsnippet
+
+snippet leq "less or equal" iAm
+<= $0
+endsnippet
+
+snippet geq "greater or equal" iAm
+>= $0
+endsnippet
+
+snippet neq "not equal" iAm
+!= $0
+endsnippet
+
+snippet eqv "equiv" iAm
+equiv
+endsnippet
+
+snippet appr "approx" iAm
+approx
+endsnippet
+
+snippet cng "cong" iAm
+approx.eq
+endsnippet
+
+snippet mlt "much less" iAm
+lt.double
+endsnippet
+
+snippet mgt "much greater" iAm
+gt.double
+endsnippet
+
+snippet imp "implies" iAm
+arrow.r.double.long
+endsnippet
+
+snippet mto "mapsto" iAm
+arrow.r.bar
+endsnippet
+
+priority 100
+snippet pmm "pm" iAm
+plus.minus
+endsnippet
+
+priority 100
+snippet mmp "mp" iAm
+minus.plus
+endsnippet
+
+priority 100
+snippet dotp "cdot" iAm
+dot.op
+endsnippet
+
+snippet dots "cdots" iAm
+dots.h.c
+endsnippet
+
+snippet lpr "left right ( )" Aim
+(${1})$0
+endsnippet
+
+snippet lbr "left right [ ]" Aim
+[${1}]$0
+endsnippet
+
+
+# == Quantum Mechanics ==
+
+priority 700
+snippet `(\\?[a-zA-Z]\w*)(ket|KET)` "ket: xket -> |x>" iAm
+lr(|``rv = m[1]`` chevron.r)
+endsnippet
+
+priority 700
+snippet `(\\?[a-zA-Z]\w*)(bra|BRA)` "bra: xbra -> <x|" iAm
+lr(chevron.l ``rv = m[1]``|)
+endsnippet
+
+snippet ket "ket" wAm
+lr(|${1} chevron.r)$0
+endsnippet
+
+snippet bra "bra" wAm
+lr(chevron.l ${1}|)$0
+endsnippet
+
+snippet bk "bra-ket" iAm
+lr(chevron.l ${1} mid(|) ${2} chevron.r)$0
+endsnippet
+
+snippet 0ket "ket 0" iAm
+lr(|0 chevron.r)$0
+endsnippet
+
+snippet 1ket "ket 1" iAm
+lr(|1 chevron.r)$0
+endsnippet
+
+snippet ev "expectation value" iAm
+lr(chevron.l ${1} chevron.r)$0
+endsnippet
+
+snippet proj "projector" iAm
+lr(|${1} chevron.r) lr(chevron.l ${1}|)$0
+endsnippet
+
+snippet cmt "commutator" iAm
+[${1:A}, ${2:B}]$0
+endsnippet
+
+snippet acm "anticommutator" iAm
+{${1:A}, ${2:B}}$0
+endsnippet
+
+snippet mel "matrix element" iAm
+lr(chevron.l ${1} mid(|) ${2} mid(|) ${3} chevron.r)$0
+endsnippet
+
+snippet dg "dagger" iAm
+^dagger$0
+endsnippet
+
+snippet uar "uparrow" iAm
+arrow.t$0
+endsnippet
+
+snippet dar "downarrow" iAm
+arrow.b$0
+endsnippet
+
+snippet seq "schrodinger equation" iAm
+i planck (partial)/(partial t) lr(|psi chevron.r) = hat(H) lr(|psi chevron.r)$0
+endsnippet
+
+snippet Tr "trace" iAm
+#math.op[Tr]
+endsnippet
+
+snippet half "one half" iAm
+1/2$0
+endsnippet
+
+
+# == Thermodynamics ==
+
+snippet pv "ideal gas law" iAm
+p V = n R T$0
+endsnippet
+
+snippet dU "internal energy differential" iAm
+dif U = T dif S - p dif V$0
+endsnippet
+
+snippet dH "enthalpy differential" iAm
+dif H = T dif S + V dif p$0
+endsnippet
+
+snippet dF "helmholtz differential" iAm
+dif F = -S dif T - p dif V$0
+endsnippet
+
+snippet dG "gibbs differential" iAm
+dif G = -S dif T + V dif p$0
+endsnippet
+
+snippet dq "heat, inexact differential" iAm
+delta Q$0
+endsnippet
+
+snippet dw "work, inexact differential" iAm
+delta W$0
+endsnippet
+
+priority 350
+snippet pdd "partial" iAm
+partial$0
+endsnippet
+
+snippet pds "partial with subscript" iAm
+((partial ${1:V})/(partial ${2:x}))_(${3:y})$0
+endsnippet
+
+snippet kb "boltzmann constant" iAm
+``rv = 'k_("B")$0';``
+endsnippet
+
+snippet avog "avogadro constant" iAm
+``rv = 'N_("A")$0';``
+endsnippet
+
+snippet pf "partition function" iAm
+Z = sum_i upright(e)^(-beta E_i)$0
+endsnippet
+
+
+# == LaTeX muscle-memory rescue (可选, 不需要可直接删除本段) ==
+# 在数学模式里输入 \alpha / \infty / \cdot 之类 LaTeX 命令时自动换成 Typst 写法.
+
+priority 500
+snippet `\\(alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|vartheta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|upsilon|phi|varphi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega|infty|cdot|times|pm|mp|leq|geq|neq|approx|equiv|in|notin|forall|exists|partial|nabla|sum|prod|int|to|mapsto|implies|iff|hbar|ell|cdots|ldots|circ|odot|oplus|otimes|subseteq|supseteq|subset|supset|cup|cap|wedge|vee|neg|rightarrow|leftarrow|Rightarrow|Leftarrow|leftrightarrow|Leftrightarrow|ldots)$` "LaTeX -> Typst" iAm
+``
+rv = {
+	"alpha": "alpha", "beta": "beta", "gamma": "gamma", "delta": "delta",
+	"epsilon": "epsilon.alt", "varepsilon": "epsilon", "zeta": "zeta", "eta": "eta",
+	"theta": "theta", "vartheta": "theta.alt", "iota": "iota", "kappa": "kappa",
+	"lambda": "lambda", "mu": "mu", "nu": "nu", "xi": "xi", "pi": "pi", "rho": "rho",
+	"sigma": "sigma", "tau": "tau", "upsilon": "upsilon", "phi": "phi.alt",
+	"varphi": "phi", "chi": "chi", "psi": "psi", "omega": "omega",
+	"Gamma": "Gamma", "Delta": "Delta", "Theta": "Theta", "Lambda": "Lambda",
+	"Xi": "Xi", "Pi": "Pi", "Sigma": "Sigma", "Upsilon": "Upsilon", "Phi": "Phi",
+	"Psi": "Psi", "Omega": "Omega",
+	"infty": "oo", "cdot": "dot.op", "times": "times", "pm": "plus.minus",
+	"mp": "minus.plus", "leq": "<=", "geq": ">=", "neq": "!=", "approx": "approx",
+	"equiv": "equiv", "in": "in", "notin": "in.not", "forall": "forall",
+	"exists": "exists", "partial": "partial", "nabla": "nabla", "sum": "sum",
+	"prod": "product", "int": "integral", "to": "->", "mapsto": "arrow.r.bar",
+	"implies": "arrow.r.double.long", "iff": "arrow.l.r.double.long",
+	"hbar": "planck", "ell": "ell", "cdots": "dots.h.c", "ldots": "dots.h",
+	"circ": "compose", "odot": "dot.o", "oplus": "plus.o", "otimes": "times.o",
+	"subseteq": "subset.eq", "supseteq": "supset.eq", "subset": "subset",
+	"supset": "supset", "cup": "union", "cap": "inter", "wedge": "and",
+	"vee": "or", "neg": "not", "rightarrow": "->", "leftarrow": "arrow.l",
+	"Rightarrow": "arrow.r.double.long", "Leftarrow": "arrow.l.double.long",
+	"leftrightarrow": "arrow.l.r", "Leftrightarrow": "arrow.l.r.double.long",
+	"ldots": "dots.h"
+}[m[1]];
+``
+endsnippet
+
+priority 500
+snippet `\\mathbb\{([A-Z])\}` "LaTeX \\mathbb{X} -> XX" iAm
+``rv = m[1] + m[1]``
+endsnippet
+
+priority 500
+snippet `\\mathrm\{([A-Za-z][A-Za-z0-9]*)\}` "LaTeX \\mathrm{X} -> upright" iAm
+``rv = "upright(" + q(m[1]) + ")";``
+endsnippet
+
+priority 500
+snippet `\\text\{([^}]*)\}` "LaTeX \\text{X} -> quoted text" iAm
+``rv = q(m[1]);``
+endsnippet

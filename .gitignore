@@ -1,0 +1,35 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-electron/
+public/pdfjs/
+release/
+
+# Installed runtime binaries & portable workspace directories at repo root
+/SNote.exe
+/Uninstall SNote.exe
+/*.dll
+/*.pak
+/*.bin
+/*.dat
+/vk_swiftshader_icd.json
+/LICENSE
+/LICENSES.chromium.html
+/version
+/bin/
+/locales/
+/resources/
+/data/
+/note/
+/hsnips/
+/rag/
+
+# SNote vault sidecar indexes, caches & temporary files
+.snote-rag/
+.snote-annotations/
+.snote-preview-*.typ
+.snote-pdf-*.typ
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
