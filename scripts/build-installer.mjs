@@ -30,7 +30,14 @@ async function findMakensisExe() {
       .find(Boolean);
     if (first && (await exists(first))) return first;
   } catch {
-    // ignore and check electron-builder cache
+    // ignore and check standard install paths / electron-builder cache
+  }
+
+  for (const standardPath of [
+    'C:\\Program Files (x86)\\NSIS\\makensis.exe',
+    'C:\\Program Files\\NSIS\\makensis.exe',
+  ]) {
+    if (await exists(standardPath)) return standardPath;
   }
 
   const localAppData = process.env.LOCALAPPDATA;

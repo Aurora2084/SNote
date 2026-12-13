@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -92,7 +93,10 @@ describe('TypstService CLI integration', () => {
     const pdfBuf = await fs.readFile(outPdf);
     const pdfText = pdfBuf.toString('latin1');
     expect(pdfText.startsWith('%PDF-')).toBe(true);
-    expect(pdfText).toContain('MicrosoftYaHei');
+    const fontsOutput = execFileSync('typst', ['fonts'], { encoding: 'utf-8' });
+    if (/Microsoft YaHei/i.test(fontsOutput)) {
+      expect(pdfText).toContain('MicrosoftYaHei');
+    }
     expect(pdfText).not.toContain('NotoSerifCJK');
     expect(pdfText).not.toContain('NotoSansSC');
   });
