@@ -13,6 +13,7 @@ interface StatusBarProps {
   compiling: boolean;
   snippetCount?: number;
   onToggleDiagnostics?: () => void;
+  onOpenSnippetsReference?: () => void;
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
@@ -27,6 +28,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   compiling,
   snippetCount = 0,
   onToggleDiagnostics,
+  onOpenSnippetsReference,
 }) => {
   return (
     <footer className="statusbar">
@@ -47,7 +49,17 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               Ln {cursorLine}, Col {cursorCol}
             </span>
             <span>{charCount} 字符</span>
-            {snippetCount > 0 && <span>Snippets: {snippetCount}</span>}
+            {snippetCount > 0 && (
+              <span
+                onClick={onOpenSnippetsReference}
+                title="点击查看全部补全规则"
+                style={{
+                  cursor: onOpenSnippetsReference ? 'pointer' : 'default',
+                }}
+              >
+                Snippets: {snippetCount}
+              </span>
+            )}
           </>
         )}
         <span

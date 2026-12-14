@@ -7,6 +7,7 @@ interface SettingsModalProps {
   settings: AppSettings;
   hsnipsInfo?: { sourcePath: string; isBundled: boolean; count: number } | null;
   onReloadHsnips?: (customPath?: string) => Promise<void>;
+  onOpenSnippetsReference?: () => void;
   onClose: () => void;
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
   onOpenVaultPath: (vaultPath: string) => Promise<void>;
@@ -17,6 +18,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   hsnipsInfo,
   onReloadHsnips,
+  onOpenSnippetsReference,
   onClose,
   onUpdateSettings,
   onOpenVaultPath,
@@ -206,8 +208,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
             {hsnipsInfo && (
-              <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                已加载 {hsnipsInfo.count} 条规则（来源：{hsnipsInfo.sourcePath}）
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  fontSize: 11.5,
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <span>
+                  已加载 {hsnipsInfo.count} 条规则（来源：{hsnipsInfo.sourcePath}）
+                </span>
+                {onOpenSnippetsReference && (
+                  <button
+                    className="mini-action-btn"
+                    onClick={() => {
+                      onClose();
+                      onOpenSnippetsReference();
+                    }}
+                  >
+                    查看补全规则
+                  </button>
+                )}
               </div>
             )}
           </div>

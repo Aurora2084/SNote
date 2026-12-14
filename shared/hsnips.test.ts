@@ -4,8 +4,10 @@ import { snippet } from '@codemirror/autocomplete';
 import { EditorState } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
 import {
+  describeHsnipFlags,
   evaluateHsnipMatch,
   findMatchingHsnip,
+  getHsnipSections,
   isCursorInTypstMath,
   parseHsnipsFile,
   vscodeTemplateToCmSnippet,
@@ -22,6 +24,34 @@ describe('HyperSnips engine with typst.hsnips', () => {
   it('parses typst.hsnips global helpers and >150 snippets', () => {
     expect(parsed.globalCode).toContain('function gen_matrix');
     expect(parsed.snippets.length).toBeGreaterThan(150);
+  });
+
+  it('extracts section, subsection, flagStr, line, and flag descriptions', () => {
+    const slash = parsed.snippets.find((s) => s.trigger === '//');
+    expect(slash).toBeDefined();
+    expect(slash?.section).toBe('Fraction');
+    expect(slash?.subsection).toBe('');
+    expect(slash?.flagStr).toBe('iAm');
+    expect(slash?.line).toBeGreaterThan(100);
+
+    const xhat = parsed.snippets.find(
+      (s) => s.isRegex && s.trigger.includes('(hat|HAT)')
+    );
+    expect(xhat).toBeDefined();
+    expect(xhat?.section).toBe('Hat / Accent Operation');
+    expect(xhat?.subsection).toBe('Auto Capture (后缀式)');
+
+    const psiket = parsed.snippets.find(
+      (s) => s.isRegex && s.trigger.includes('ket')
+    );
+    expect(psiket?.section).toBe('Quantum Mechanics');
+
+    const flagInfos = describeHsnipFlags(slash!.flags);
+    expect(flagInfos.map((f) => f.code)).toEqual(['A', 'm', 'i']);
+
+    const sections = getHsnipSections(parsed);
+    expect(sections.length).toBeGreaterThan(10);
+    expect(sections[0].name).toBe('Fraction');
   });
 
   it('detects Typst math mode accurately while ignoring comments, escaped dollars, and raw blocks', () => {

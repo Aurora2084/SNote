@@ -2,6 +2,7 @@ import React from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookMarked,
   Columns2,
   FileDown,
   Moon,
@@ -36,6 +37,7 @@ interface TabBarProps {
   onSplitRight: () => void;
   onSplitDown: () => void;
   onOpenServices: () => void;
+  onOpenSnippetsReference: () => void;
   onExportPdf: () => void;
   onOpenRefactorModal?: () => void;
   onOpenQuickSwitcher: () => void;
@@ -64,6 +66,7 @@ export const TabBar: React.FC<TabBarProps> = ({
   onSplitRight,
   onSplitDown,
   onOpenServices,
+  onOpenSnippetsReference,
   onExportPdf,
   onOpenRefactorModal,
   onOpenQuickSwitcher,
@@ -221,6 +224,15 @@ export const TabBar: React.FC<TabBarProps> = ({
           >
             <Server size={12} />
             PORT
+          </button>
+
+          <button
+            className="pill-btn"
+            onClick={onOpenSnippetsReference}
+            title="查看 HyperSnips 补全规则与 Typst 符号库"
+          >
+            <BookMarked size={12} />
+            规则
           </button>
 
           <button

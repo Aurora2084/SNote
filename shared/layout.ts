@@ -1,6 +1,6 @@
 export interface WorkspaceTab {
   id: string;
-  kind: 'note' | 'graph' | 'pdf' | 'sketch' | 'service';
+  kind: 'note' | 'graph' | 'pdf' | 'sketch' | 'service' | 'snippets';
   title: string;
   relPath?: string;
   pdfPath?: string;

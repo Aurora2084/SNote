@@ -11,7 +11,7 @@ import {
   Sparkles,
   ClipboardPaste,
 } from 'lucide-react';
-import { autocompletion } from '@codemirror/autocomplete';
+import { autocompletion, snippet } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { linter, setDiagnostics, type Diagnostic } from '@codemirror/lint';
@@ -26,7 +26,7 @@ import {
   placeholder,
 } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
-import type { ParsedHsnips } from '../../shared/hsnips';
+import { isCursorInTypstMath, type ParsedHsnips } from '../../shared/hsnips';
 import type { NoteRecord, TypstDiagnostic } from '../../shared/types';
 import { extractWikilinks } from '../../shared/wikilink';
 import {
@@ -47,6 +47,9 @@ export interface JumpTarget {
 
 export interface InsertTextRequest {
   text: string;
+  mathText?: string;
+  markupText?: string;
+  cmSnippet?: string;
   cursorOffsetFromEnd?: number;
   seq: number;
 }
@@ -372,18 +375,36 @@ export const TypstEditor: React.FC<TypstEditorProps> = ({
     view.focus();
   }, [jumpTarget]);
 
-  // External text insertion (e.g. from Sketch or RAG)
+  // External text insertion (e.g. from Sketch, RAG, Symbol picker, or Completion Rules)
   useEffect(() => {
     const view = viewRef.current;
     if (!view || !insertRequest) return;
     const sel = view.state.selection.main;
-    const insertEnd = sel.from + insertRequest.text.length;
+    if (insertRequest.cmSnippet !== undefined) {
+      snippet(insertRequest.cmSnippet)(view, null, sel.from, sel.to);
+      view.focus();
+      return;
+    }
+
+    let textToInsert = insertRequest.text;
+    if (
+      insertRequest.mathText !== undefined &&
+      insertRequest.markupText !== undefined
+    ) {
+      const { inMath } = isCursorInTypstMath(
+        view.state.doc.toString(),
+        sel.from
+      );
+      textToInsert = inMath ? insertRequest.mathText : insertRequest.markupText;
+    }
+
+    const insertEnd = sel.from + textToInsert.length;
     const cursorPos = Math.max(
       sel.from,
       insertEnd - (insertRequest.cursorOffsetFromEnd ?? 0)
     );
     view.dispatch({
-      changes: { from: sel.from, to: sel.to, insert: insertRequest.text },
+      changes: { from: sel.from, to: sel.to, insert: textToInsert },
       selection: { anchor: cursorPos },
       effects: EditorView.scrollIntoView(cursorPos, { y: 'center' }),
     });

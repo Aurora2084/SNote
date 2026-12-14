@@ -14,9 +14,13 @@ export interface ParsedHsnip {
   regex: RegExp | null;
   description: string;
   flags: HsnipFlags;
+  flagStr: string;
   priority: number;
   body: string;
   order: number;
+  section: string;
+  subsection: string;
+  line: number;
 }
 
 export interface ParsedHsnips {
@@ -63,12 +67,30 @@ export function parseHsnipsFile(source: string): ParsedHsnips {
   let i = 0;
   let currentPriority = 0;
   let order = 0;
+  let currentSection = '';
+  let currentSubsection = '';
+  let pastGlobal = false;
 
   while (i < lines.length) {
     const line = lines[i];
     const trimmed = line.trim();
 
-    if (!trimmed || trimmed.startsWith('#')) {
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    if (trimmed.startsWith('#')) {
+      const subMatch = /^#\s*={4,}\s*(.+?)\s*={4,}\s*$/.exec(trimmed);
+      if (subMatch) {
+        currentSubsection = subMatch[1].trim();
+      } else {
+        const secMatch = /^#\s*={2,3}\s*(.+?)\s*={2,3}\s*$/.exec(trimmed);
+        if (secMatch && (i > 5 || pastGlobal)) {
+          currentSection = secMatch[1].trim();
+          currentSubsection = '';
+        }
+      }
       i++;
       continue;
     }
@@ -81,6 +103,7 @@ export function parseHsnipsFile(source: string): ParsedHsnips {
         i++;
       }
       globalBlocks.push(gLines.join('\n'));
+      pastGlobal = true;
       i++; // skip endglobal
       continue;
     }
@@ -93,6 +116,7 @@ export function parseHsnipsFile(source: string): ParsedHsnips {
     }
 
     if (trimmed.startsWith('snippet ')) {
+      const snippetLine = i + 1;
       const rest = line.slice(line.indexOf('snippet ') + 8);
       let trigger = '';
       let isRegex = false;
@@ -137,9 +161,13 @@ export function parseHsnipsFile(source: string): ParsedHsnips {
             regex,
             description,
             flags: parseFlags(flagStr),
+            flagStr,
             priority: currentPriority,
             body: bodyLines.join('\n'),
             order: order++,
+            section: currentSection || '未分组',
+            subsection: currentSubsection,
+            line: snippetLine,
           });
         }
       }
@@ -161,6 +189,79 @@ export function parseHsnipsFile(source: string): ParsedHsnips {
     globalCode: globalBlocks.join('\n'),
     snippets,
   };
+}
+
+export interface HsnipFlagInfo {
+  code: string;
+  label: string;
+  description: string;
+}
+
+export function describeHsnipFlags(flags: HsnipFlags): HsnipFlagInfo[] {
+  const result: HsnipFlagInfo[] = [];
+  if (flags.auto) {
+    result.push({
+      code: 'A',
+      label: '自动展开',
+      description: '输入触发词后立即自动展开，无需按 Tab',
+    });
+  }
+  if (flags.mathOnly) {
+    result.push({
+      code: 'm',
+      label: '仅数学模式',
+      description: '仅在 $...$ 数学模式内生效',
+    });
+  }
+  if (flags.textOnly) {
+    result.push({
+      code: 'M',
+      label: '仅文本模式',
+      description: '仅在普通正文（非数学模式）内生效',
+    });
+  }
+  if (flags.inWord) {
+    result.push({
+      code: 'i',
+      label: '词内触发',
+      description: '允许紧接在其他字母/字符之后触发',
+    });
+  }
+  if (flags.wordBoundary) {
+    result.push({
+      code: 'w',
+      label: '词边界',
+      description: '仅在单词边界处触发',
+    });
+  }
+  if (flags.beginningOfLine) {
+    result.push({
+      code: 'b',
+      label: '行首触发',
+      description: '仅当触发词前只有空白字符时触发',
+    });
+  }
+  return result;
+}
+
+export function getHsnipSections(
+  parsed: ParsedHsnips | null
+): Array<{ name: string; count: number }> {
+  if (!parsed || parsed.snippets.length === 0) return [];
+  const map = new Map<string, { count: number; minOrder: number }>();
+  for (const snip of parsed.snippets) {
+    const key = snip.section || '未分组';
+    const existing = map.get(key);
+    if (existing) {
+      existing.count += 1;
+      if (snip.order < existing.minOrder) existing.minOrder = snip.order;
+    } else {
+      map.set(key, { count: 1, minOrder: snip.order });
+    }
+  }
+  return Array.from(map.entries())
+    .sort((a, b) => a[1].minOrder - b[1].minOrder)
+    .map(([name, info]) => ({ name, count: info.count }));
 }
 
 /**

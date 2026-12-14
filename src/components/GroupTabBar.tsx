@@ -8,6 +8,7 @@ import {
   Plus,
   Rows2,
   Server,
+  Sparkles,
   X,
 } from 'lucide-react';
 import type { WorkspaceTab } from '../../shared/layout';
@@ -81,6 +82,11 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
                 />
               ) : tab.kind === 'service' ? (
                 <Server
+                  size={12}
+                  style={{ flexShrink: 0, color: 'var(--accent)' }}
+                />
+              ) : tab.kind === 'snippets' ? (
+                <Sparkles
                   size={12}
                   style={{ flexShrink: 0, color: 'var(--accent)' }}
                 />

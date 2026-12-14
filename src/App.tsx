@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Blocks, FolderTree, Search } from 'lucide-react';
+import { Blocks, FolderTree, Search, Sigma } from 'lucide-react';
 import type {
   AppSettings,
   GraphNode,
@@ -12,7 +12,13 @@ import type {
   UnlinkedMention,
   VaultIndex,
 } from '../shared/types';
-import { parseHsnipsFile, type ParsedHsnips } from '../shared/hsnips';
+import {
+  evaluateHsnipMatch,
+  parseHsnipsFile,
+  type ParsedHsnip,
+  type ParsedHsnips,
+} from '../shared/hsnips';
+import type { TypstSymbolEntry } from '../shared/typstSymbols';
 import {
   closeGroup,
   closeTabInGroup,
@@ -35,6 +41,7 @@ import {
   resolveWikilinkTarget,
 } from '../shared/wikilink';
 import { FileExplorer } from './components/FileExplorer';
+import { CompletionRulesPage } from './components/CompletionRulesPage';
 import { GraphView } from './components/GraphView';
 import { GroupTabBar } from './components/GroupTabBar';
 import { PdfViewer } from './components/PdfViewer';
@@ -48,6 +55,7 @@ import { ServiceViewport } from './components/ServiceViewport';
 import { SettingsModal } from './components/SettingsModal';
 import { SketchEditor } from './components/SketchEditor';
 import { StatusBar } from './components/StatusBar';
+import { SymbolPane, type SymbolInsertMode } from './components/SymbolPane';
 import { TabBar } from './components/TabBar';
 import { TypstPreview } from './components/TypstPreview';
 import {
@@ -106,7 +114,7 @@ export const App: React.FC = () => {
   // Sidebar & split layout state
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
-  const [leftTab, setLeftTab] = useState<'files' | 'search' | 'plugins'>('files');
+  const [leftTab, setLeftTab] = useState<'files' | 'search' | 'symbols' | 'plugins'>('files');
   const [leftWidth, setLeftWidth] = useState(260);
   const [rightWidth, setRightWidth] = useState(290);
   const [pluginList, setPluginList] = useState<PluginListResponse | null>(null);
@@ -308,6 +316,10 @@ export const App: React.FC = () => {
 
   const openGraphTab = useCallback(() => {
     openTab({ id: 'graph:vault', kind: 'graph', title: '全局关系图谱' });
+  }, [openTab]);
+
+  const openSnippetsTab = useCallback(() => {
+    openTab({ id: 'snippets:reference', kind: 'snippets', title: '补全规则' });
   }, [openTab]);
 
   const openPdf = useCallback(
@@ -608,6 +620,112 @@ export const App: React.FC = () => {
       });
     },
     [activeRelPath, pushToast]
+  );
+
+  const handleCopyText = useCallback(
+    (text: string, label?: string) => {
+      void navigator.clipboard
+        .writeText(text)
+        .then(() => {
+          pushToast(`已复制 ${label ?? text}`);
+        })
+        .catch(() => {
+          pushToast('复制到剪贴板失败');
+        });
+    },
+    [pushToast]
+  );
+
+  const handleInsertSymbol = useCallback(
+    (symbol: TypstSymbolEntry, mode: SymbolInsertMode) => {
+      const payload =
+        mode === 'smart'
+          ? {
+              text: symbol.markupCode,
+              mathText: symbol.mathCode,
+              markupText: symbol.markupCode,
+            }
+          : mode === 'math'
+            ? { text: symbol.mathCode }
+            : mode === 'markup'
+              ? { text: symbol.markupCode }
+              : { text: symbol.value };
+
+      if (activeRelPath) {
+        setInsertRequest({
+          ...payload,
+          seq: ++insertSeqRef.current,
+        });
+        return;
+      }
+
+      const fallbackText =
+        mode === 'math'
+          ? symbol.mathCode
+          : mode === 'unicode'
+            ? symbol.value
+            : symbol.markupCode;
+      void navigator.clipboard
+        .writeText(fallbackText)
+        .then(() => {
+          pushToast(`已复制 ${fallbackText}（打开笔记后点击可直接插入）`);
+        })
+        .catch(() => {
+          pushToast('复制到剪贴板失败');
+        });
+    },
+    [activeRelPath, pushToast]
+  );
+
+  const handleInsertSnippetRule = useCallback(
+    async (snip: ParsedHsnip) => {
+      const cmTemplate = evaluateHsnipMatch(
+        snip,
+        [snip.trigger],
+        parsedHsnips?.globalCode ?? '',
+        ''
+      );
+      if (activeRelPath) {
+        setInsertRequest({
+          text: snip.body,
+          cmSnippet: cmTemplate,
+          seq: ++insertSeqRef.current,
+        });
+        return;
+      }
+      if (lastActiveNoteRelPath) {
+        await openNote(lastActiveNoteRelPath);
+        setTimeout(() => {
+          setInsertRequest({
+            text: snip.body,
+            cmSnippet: cmTemplate,
+            seq: ++insertSeqRef.current,
+          });
+        }, 60);
+        return;
+      }
+      handleCopyText(snip.body, `${snip.trigger} 模板`);
+    },
+    [
+      activeRelPath,
+      lastActiveNoteRelPath,
+      parsedHsnips,
+      openNote,
+      handleCopyText,
+    ]
+  );
+
+  const handleReloadHsnips = useCallback(
+    async (customPath?: string) => {
+      const res = await window.snoteAPI.loadHsnips(customPath);
+      setParsedHsnips(res.content ? parseHsnipsFile(res.content) : null);
+      setHsnipsSourceInfo({
+        path: res.sourcePath,
+        isBundled: res.isBundled,
+      });
+      pushToast('已重新加载 HyperSnips 补全规则');
+    },
+    [pushToast]
   );
 
   // Split group actions (VS Code horizontal & vertical splitting)
@@ -1031,6 +1149,13 @@ export const App: React.FC = () => {
     []
   );
 
+  const handleSelectHsnipsFile = useCallback(async () => {
+    const picked = await window.snoteAPI.selectHsnipsFile();
+    if (!picked) return;
+    await handleUpdateSettings({ hsnipsPath: picked });
+    await handleReloadHsnips(picked);
+  }, [handleUpdateSettings, handleReloadHsnips]);
+
   const handleOpenVaultPath = useCallback(
     async (vaultPath?: string) => {
       const index = await window.snoteAPI.openVault(vaultPath);
@@ -1217,7 +1342,9 @@ export const App: React.FC = () => {
             ? activeTab.title
             : activeTab?.kind === 'graph'
               ? '关系图谱'
-              : null;
+              : activeTab?.kind === 'snippets'
+                ? '补全规则'
+                : null;
 
   const activePreviewEntry = activeRelPath
     ? previewCache[activeRelPath]
@@ -1326,6 +1453,29 @@ export const App: React.FC = () => {
       );
     }
 
+    if (tab.kind === 'snippets') {
+      return (
+        <CompletionRulesPage
+          parsedHsnips={parsedHsnips}
+          hsnipsSourceInfo={hsnipsSourceInfo}
+          snippetsEnabled={settings.snippetsEnabled}
+          hasActiveOrLastNote={Boolean(activeRelPath || lastActiveNoteRelPath)}
+          onToggleSnippetsEnabled={(next) =>
+            void handleUpdateSettings({ snippetsEnabled: next })
+          }
+          onReloadHsnips={handleReloadHsnips}
+          onSelectHsnipsFile={handleSelectHsnipsFile}
+          onInsertRule={(snip) => void handleInsertSnippetRule(snip)}
+          onInsertSymbol={handleInsertSymbol}
+          onCopyText={handleCopyText}
+          onOpenSymbolSidebar={() => {
+            setLeftOpen(true);
+            setLeftTab('symbols');
+          }}
+        />
+      );
+    }
+
     const noteRel = tab.relPath!;
     const noteContent = noteBuffers[noteRel] ?? '';
     const gViewMode = groupViewModes[group.id] ?? 'split';
@@ -1388,8 +1538,8 @@ export const App: React.FC = () => {
                   {activeSnippetCount > 0 && (
                     <button
                       className="meta-pill"
-                      onClick={() => setSettingsOpen(true)}
-                      title="HyperSnips 片段规则数"
+                      onClick={openSnippetsTab}
+                      title="查看全部 HyperSnips 补全规则"
                     >
                       HSNIPS: {activeSnippetCount}
                     </button>
@@ -1584,6 +1734,7 @@ export const App: React.FC = () => {
           focusedGroup && handleSplitGroup(focusedGroup.id, 'vertical')
         }
         onOpenServices={() => openServiceTab()}
+        onOpenSnippetsReference={openSnippetsTab}
         onExportPdf={() => void handleExportPdf()}
         onOpenRefactorModal={() => setRefactorModalOpen(true)}
         onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
@@ -1613,6 +1764,14 @@ export const App: React.FC = () => {
                 >
                   <Search size={13} />
                   搜索
+                </button>
+                <button
+                  className={`sidebar-tab-btn ${leftTab === 'symbols' ? 'active' : ''}`}
+                  onClick={() => setLeftTab('symbols')}
+                  title="Typst 符号面板"
+                >
+                  <Sigma size={13} />
+                  符号
                 </button>
                 <button
                   className={`sidebar-tab-btn ${leftTab === 'plugins' ? 'active' : ''}`}
@@ -1683,6 +1842,18 @@ export const App: React.FC = () => {
                     void openNote(rel, { line, col })
                   }
                 />
+              ) : leftTab === 'symbols' ? (
+                <SymbolPane
+                  hasActiveNote={Boolean(activeRelPath)}
+                  snippetsEnabled={settings.snippetsEnabled}
+                  snippetCount={parsedHsnips?.snippets.length ?? 0}
+                  onInsertSymbol={handleInsertSymbol}
+                  onCopyText={handleCopyText}
+                  onOpenSnippetsReference={openSnippetsTab}
+                  onToggleSnippetsEnabled={(next) =>
+                    void handleUpdateSettings({ snippetsEnabled: next })
+                  }
+                />
               ) : (
                 <PluginManagerPane
                   pluginList={pluginList}
@@ -1710,7 +1881,8 @@ export const App: React.FC = () => {
         {rightOpen &&
           activeTab?.kind !== 'pdf' &&
           activeTab?.kind !== 'sketch' &&
-          activeTab?.kind !== 'service' && (
+          activeTab?.kind !== 'service' &&
+          activeTab?.kind !== 'snippets' && (
             <>
               <div
                 className="resizer"
@@ -1758,6 +1930,7 @@ export const App: React.FC = () => {
         snippetCount={
           settings.snippetsEnabled ? parsedHsnips?.snippets.length ?? 0 : 0
         }
+        onOpenSnippetsReference={openSnippetsTab}
         onToggleDiagnostics={
           activeRelPath && activeDiagnostics.length >= 0
             ? () => setShowDiagnostics((v) => !v)
@@ -1785,14 +1958,8 @@ export const App: React.FC = () => {
               }
             : null
         }
-        onReloadHsnips={async (customPath) => {
-          const res = await window.snoteAPI.loadHsnips(customPath);
-          setParsedHsnips(res.content ? parseHsnipsFile(res.content) : null);
-          setHsnipsSourceInfo({
-            path: res.sourcePath,
-            isBundled: res.isBundled,
-          });
-        }}
+        onReloadHsnips={handleReloadHsnips}
+        onOpenSnippetsReference={openSnippetsTab}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={handleUpdateSettings}
         onOpenVaultPath={handleOpenVaultPath}
