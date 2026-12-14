@@ -18,7 +18,7 @@ release/
 /*.bin
 /*.dat
 /vk_swiftshader_icd.json
-/LICENSE
+/LICENSE.electron.txt
 /LICENSES.chromium.html
 /version
 /bin/

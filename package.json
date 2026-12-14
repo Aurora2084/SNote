@@ -2,6 +2,7 @@
   "name": "snote",
   "version": "0.1.0",
   "description": "Obsidian-inspired Typst note-taking app with bidirectional wikilinks",
+  "license": "GPL-3.0-only",
   "main": "dist-electron/main.js",
   "scripts": {
     "build:icon": "node scripts/build-icon.mjs",

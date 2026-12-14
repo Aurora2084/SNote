@@ -92,6 +92,16 @@ async function packagePortable() {
   console.log('[package-portable] Copying Electron runtime...');
   await fs.cp(electronDistDir, releaseRoot, { recursive: true });
 
+  const electronLicense = path.join(releaseRoot, 'LICENSE');
+  const electronLicenseDest = path.join(releaseRoot, 'LICENSE.electron.txt');
+  if (await exists(electronLicense)) {
+    await fs.rename(electronLicense, electronLicenseDest);
+  }
+  const projectLicense = path.join(rootDir, 'LICENSE');
+  if (await exists(projectLicense)) {
+    await fs.copyFile(projectLicense, path.join(releaseRoot, 'LICENSE'));
+  }
+
   const oldExe = path.join(releaseRoot, 'electron.exe');
   const newExe = path.join(releaseRoot, 'SNote.exe');
   if (await exists(oldExe)) {
@@ -112,6 +122,7 @@ async function packagePortable() {
     productName: 'SNote',
     version: rootPkg.version || '0.1.0',
     description: rootPkg.description || '',
+    license: rootPkg.license || 'GPL-3.0-only',
     main: 'dist-electron/main.js',
   };
   await fs.writeFile(

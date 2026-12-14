@@ -92,3 +92,9 @@ npm run build:all
 - `snippets/`：默认 `typst.hsnips` 数学片段库
 - `sample-vault/`：默认示例双链笔记库
 - `build/`：应用图标资源（`icon.svg`、`icon.png`、`icon.ico`）
+
+---
+
+## 开源协议 (License)
+
+本项目基于 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源。
