@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Blocks, FolderTree, Search, Sigma } from 'lucide-react';
+import { Blocks, FolderTree, ImagePlus, Search, Sigma } from 'lucide-react';
 import type {
   AppSettings,
   GraphNode,
@@ -36,6 +36,7 @@ import {
   type WorkspaceTab,
 } from '../shared/layout';
 import {
+  escapeTypstString,
   getBaseNameNoExt,
   normalizeRelPath,
   resolveWikilinkTarget,
@@ -44,6 +45,10 @@ import { FileExplorer } from './components/FileExplorer';
 import { CompletionRulesPage } from './components/CompletionRulesPage';
 import { GraphView } from './components/GraphView';
 import { GroupTabBar } from './components/GroupTabBar';
+import {
+  ImagePasteModal,
+  type PasteImagePreviewData,
+} from './components/ImagePasteModal';
 import { PdfViewer } from './components/PdfViewer';
 import { PluginManagerPane } from './components/PluginManagerPane';
 import { PromptModal } from './components/PromptModal';
@@ -80,6 +85,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   ragChatModel: 'deepseek-flash',
   servicePresets: [],
   disabledPluginIds: [],
+  imagePasteMode: 'ask',
+  imageLocalDir: 'Assets',
+  picgoServerUrl: 'http://127.0.0.1:36677/upload',
 };
 
 interface ToastItem {
@@ -168,6 +176,11 @@ export const App: React.FC = () => {
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [refactorModalOpen, setRefactorModalOpen] = useState(false);
+  const [pendingImagePaste, setPendingImagePaste] = useState<{
+    relPath: string;
+    image: PasteImagePreviewData;
+    initialError?: string | null;
+  } | null>(null);
   const [promptState, setPromptState] = useState<PromptState | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -1149,6 +1162,160 @@ export const App: React.FC = () => {
     []
   );
 
+  const buildPasteFilename = useCallback(
+    (suggestedName: string, mimeType: string): string => {
+      const trimmed = suggestedName.trim();
+      if (trimmed && !/^image(\.[a-z0-9]+)?$/i.test(trimmed)) {
+        return trimmed;
+      }
+      const subtype = mimeType.split('/')[1]?.toLowerCase() ?? 'png';
+      const ext =
+        subtype === 'jpeg'
+          ? 'jpg'
+          : subtype === 'svg+xml'
+            ? 'svg'
+            : subtype || 'png';
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `paste-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.${ext}`;
+    },
+    []
+  );
+
+  const formatTypstImageSnippet = useCallback((src: string, caption: string) => {
+    const escaped = escapeTypstString(src);
+    const cleanCaption = caption.trim();
+    if (cleanCaption) {
+      return `\n#figure(\n  image("${escaped}", width: 85%),\n  caption: [${cleanCaption}],\n)\n`;
+    }
+    return `#image("${escaped}", width: 85%)`;
+  }, []);
+
+  const insertPastedImageSnippet = useCallback(
+    (targetRel: string, snippet: string) => {
+      if (targetRel === activeRelPath) {
+        setInsertRequest({
+          text: snippet,
+          seq: ++insertSeqRef.current,
+        });
+        return;
+      }
+      const existing = noteBuffersRef.current[targetRel] ?? '';
+      const nextContent = `${existing.trimEnd()}\n${snippet}\n`;
+      setNoteBuffers((prev) => ({ ...prev, [targetRel]: nextContent }));
+      setDirtyPaths((prev) => ({ ...prev, [targetRel]: true }));
+    },
+    [activeRelPath]
+  );
+
+  const executeImagePaste = useCallback(
+    async (
+      target: 'local' | 'picgo',
+      relPath: string,
+      image: PasteImagePreviewData,
+      options: { filename: string; caption: string; remember: boolean }
+    ): Promise<string | null> => {
+      if (options.remember) {
+        await handleUpdateSettings({ imagePasteMode: target });
+      }
+
+      if (target === 'local') {
+        try {
+          const saved = await window.snoteAPI.savePastedImageLocal({
+            dataUrl: image.dataUrl,
+            filename: options.filename,
+            targetDir: settings.imageLocalDir,
+          });
+          const snippet = formatTypstImageSnippet(
+            `/${normalizeRelPath(saved.relPath)}`,
+            options.caption
+          );
+          insertPastedImageSnippet(relPath, snippet);
+          pushToast(`已保存图片至 ${saved.relPath}`);
+          return null;
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
+      }
+
+      const uploaded = await window.snoteAPI.uploadImageToPicgo({
+        dataUrl: image.dataUrl,
+        filename: options.filename,
+        serverUrl: settings.picgoServerUrl,
+      });
+      if (!uploaded.ok || !uploaded.url) {
+        return uploaded.error || 'PicGo 上传失败';
+      }
+      const snippet = formatTypstImageSnippet(uploaded.url, options.caption);
+      insertPastedImageSnippet(relPath, snippet);
+      pushToast('已上传图片至 PicGo 图床并插入笔记');
+      return null;
+    },
+    [
+      formatTypstImageSnippet,
+      handleUpdateSettings,
+      insertPastedImageSnippet,
+      pushToast,
+      settings.imageLocalDir,
+      settings.picgoServerUrl,
+    ]
+  );
+
+  const handleEditorPasteImage = useCallback(
+    async (
+      relPath: string,
+      payload: {
+        dataUrl: string;
+        mimeType: string;
+        suggestedName: string;
+        width?: number;
+        height?: number;
+        byteLength?: number;
+      }
+    ) => {
+      const image: PasteImagePreviewData = {
+        dataUrl: payload.dataUrl,
+        mimeType: payload.mimeType,
+        suggestedName: buildPasteFilename(payload.suggestedName, payload.mimeType),
+        width: payload.width,
+        height: payload.height,
+        byteLength: payload.byteLength,
+      };
+
+      if (settings.imagePasteMode === 'ask') {
+        setPendingImagePaste({ relPath, image, initialError: null });
+        return;
+      }
+
+      const err = await executeImagePaste(settings.imagePasteMode, relPath, image, {
+        filename: image.suggestedName,
+        caption: '',
+        remember: false,
+      });
+
+      if (err) {
+        if (settings.imagePasteMode === 'picgo') {
+          setPendingImagePaste({ relPath, image, initialError: err });
+        } else {
+          pushToast(`保存图片失败：${err}`);
+        }
+      }
+    },
+    [buildPasteFilename, executeImagePaste, pushToast, settings.imagePasteMode]
+  );
+
+  const handleTriggerClipboardImagePaste = useCallback(
+    async (relPath: string) => {
+      const clipImg = await window.snoteAPI.readClipboardImage();
+      if (!clipImg) {
+        pushToast('剪切板中暂无图片');
+        return;
+      }
+      await handleEditorPasteImage(relPath, clipImg);
+    },
+    [handleEditorPasteImage, pushToast]
+  );
+
   const handleSelectHsnipsFile = useCallback(async () => {
     const picked = await window.snoteAPI.selectHsnipsFile();
     if (!picked) return;
@@ -1544,6 +1711,17 @@ export const App: React.FC = () => {
                       HSNIPS: {activeSnippetCount}
                     </button>
                   )}
+                  <button
+                    className="meta-pill"
+                    onClick={() => {
+                      setFocusedGroupId(group.id);
+                      void handleTriggerClipboardImagePaste(noteRel);
+                    }}
+                    title="从剪切板粘贴图片（保存到本地或上传 PicGo 图床）"
+                  >
+                    <ImagePlus size={11} />
+                    贴图
+                  </button>
                 </div>
               </div>
 
@@ -1580,6 +1758,14 @@ export const App: React.FC = () => {
                 onOpenRefactorModal={() => {
                   setFocusedGroupId(group.id);
                   setRefactorModalOpen(true);
+                }}
+                onPasteImage={(payload) => {
+                  setFocusedGroupId(group.id);
+                  void handleEditorPasteImage(noteRel, payload);
+                }}
+                onTriggerClipboardImagePaste={() => {
+                  setFocusedGroupId(group.id);
+                  void handleTriggerClipboardImagePaste(noteRel);
                 }}
               />
             </div>
@@ -1963,6 +2149,28 @@ export const App: React.FC = () => {
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={handleUpdateSettings}
         onOpenVaultPath={handleOpenVaultPath}
+      />
+
+      <ImagePasteModal
+        open={pendingImagePaste !== null}
+        image={pendingImagePaste?.image ?? null}
+        localDir={settings.imageLocalDir}
+        picgoServerUrl={settings.picgoServerUrl}
+        initialError={pendingImagePaste?.initialError ?? null}
+        onCancel={() => setPendingImagePaste(null)}
+        onConfirm={async (target, options) => {
+          if (!pendingImagePaste) return '未找到待粘贴的图片';
+          const err = await executeImagePaste(
+            target,
+            pendingImagePaste.relPath,
+            pendingImagePaste.image,
+            options
+          );
+          if (!err) {
+            setPendingImagePaste(null);
+          }
+          return err;
+        }}
       />
 
       {activeRelPath && (

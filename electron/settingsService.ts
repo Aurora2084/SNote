@@ -20,6 +20,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ragChatModel: 'deepseek-flash',
   servicePresets: [],
   disabledPluginIds: [],
+  imagePasteMode: 'ask',
+  imageLocalDir: 'Assets',
+  picgoServerUrl: 'http://127.0.0.1:36677/upload',
 };
 
 export class SettingsService {
@@ -57,6 +60,20 @@ export class SettingsService {
         disabledPluginIds: Array.isArray(parsed.disabledPluginIds)
           ? parsed.disabledPluginIds
           : [],
+        imagePasteMode:
+          parsed.imagePasteMode === 'ask' ||
+          parsed.imagePasteMode === 'local' ||
+          parsed.imagePasteMode === 'picgo'
+            ? parsed.imagePasteMode
+            : DEFAULT_SETTINGS.imagePasteMode,
+        imageLocalDir:
+          parsed.imageLocalDir && parsed.imageLocalDir.trim()
+            ? parsed.imageLocalDir.trim()
+            : DEFAULT_SETTINGS.imageLocalDir,
+        picgoServerUrl:
+          parsed.picgoServerUrl && parsed.picgoServerUrl.trim()
+            ? parsed.picgoServerUrl.trim()
+            : DEFAULT_SETTINGS.picgoServerUrl,
       };
     } catch {
       this.cached = { ...DEFAULT_SETTINGS };

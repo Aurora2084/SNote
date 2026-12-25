@@ -1543,6 +1543,197 @@ body,
   border-color: var(--accent);
 }
 
+.pdf-bookmarks-pane {
+  width: 256px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border-color);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pdf-bookmarks-header {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-bright);
+  font-size: 13px;
+}
+
+.pdf-bookmarks-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pdf-bookmarks-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.pdf-bookmark-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-normal);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.pdf-bookmark-row:hover {
+  background: var(--bg-hover);
+  color: var(--text-bright);
+}
+
+.pdf-bookmark-row.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.pdf-bookmark-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pdf-bookmark-toggle:hover {
+  background: var(--bg-secondary);
+  color: var(--text-bright);
+}
+
+.pdf-bookmark-toggle-spacer {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.pdf-bookmark-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+
+.pdf-bookmark-page {
+  flex-shrink: 0;
+  margin-left: 4px;
+  font-family: var(--font-editor);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.pdf-bookmark-row.active .pdf-bookmark-page {
+  color: var(--accent-text);
+}
+
+.pdf-bookmark-ext {
+  flex-shrink: 0;
+  margin-left: 4px;
+  color: var(--text-faint);
+}
+
+/* Clipboard Image Paste Modal */
+.image-paste-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  max-height: 220px;
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+
+.image-paste-preview img {
+  max-width: 100%;
+  max-height: 196px;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.image-paste-meta {
+  font-family: var(--font-editor);
+  font-size: 11px;
+  color: var(--text-faint);
+  text-align: center;
+}
+
+.image-paste-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.image-paste-error {
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.image-paste-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.pill-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.pill-btn.primary:hover {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  filter: brightness(1.06);
+}
+
+.pill-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 /* Editor Right-Click Context Menu */
 .editor-context-menu {
   min-width: 240px;

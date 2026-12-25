@@ -9,7 +9,7 @@ release/
 /.snote-dev-plugins/
 /plugins/
 /extensions/
-
+/copyright/
 # Installed runtime binaries & portable workspace directories at repo root
 /SNote.exe
 /Uninstall SNote.exe

@@ -37,12 +37,22 @@ async function collectFiles(dirPath, prefix = '') {
 
 async function main() {
   if (!skipTests) {
-    runStep('1. Python CIF Plugin Unit Tests', 'python', [
+    runStep('1a. Python CIF Plugin Unit Tests', 'python', [
       '-m',
       'unittest',
       'discover',
       '-s',
       'tools',
+      '-p',
+      'test_*.py',
+      '-v',
+    ]);
+    runStep('1b. Python Vocab Trainer Plugin Unit Tests', 'python', [
+      '-m',
+      'unittest',
+      'discover',
+      '-s',
+      'plugins-src/snote.vocab-trainer',
       '-p',
       'test_*.py',
       '-v',

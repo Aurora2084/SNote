@@ -4,9 +4,12 @@ import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import 'pdfjs-dist/web/pdf_viewer.css';
 import {
+  Bookmark,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
+  ExternalLink,
   FileOutput,
   Highlighter,
   Maximize2,
@@ -20,6 +23,18 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { AnnotationColor, PdfAnnotation, PdfRect } from '../../shared/types';
+import {
+  collectCollapsibleIds,
+  collectInitiallyCollapsedIds,
+  countOutlineItems,
+  filterOutlineItems,
+  findActiveOutlineId,
+  flattenOutlineItems,
+  normalizePdfOutline,
+  resolveOutlineDestination,
+  type PdfOutlineItem,
+  type RawPdfOutlineNode,
+} from '../../shared/pdfOutline';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -434,6 +449,15 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   const [annotations, setAnnotations] = useState<PdfAnnotation[]>([]);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [bookmarksOpen, setBookmarksOpen] = useState(false);
+  const [outline, setOutline] = useState<PdfOutlineItem[]>([]);
+  const [outlineLoading, setOutlineLoading] = useState(false);
+  const [outlinePageMap, setOutlinePageMap] = useState<Record<string, number | null>>({});
+  const [outlineSearch, setOutlineSearch] = useState('');
+  const [collapsedOutlineIds, setCollapsedOutlineIds] = useState<Set<string>>(() => new Set());
+  const [selectedOutline, setSelectedOutline] = useState<{ id: string; page: number } | null>(
+    null
+  );
   const [colorFilter, setColorFilter] = useState<AnnotationColor | 'all'>('all');
   const [annSearch, setAnnSearch] = useState('');
   const [visiblePages, setVisiblePages] = useState<Record<number, boolean>>({ 1: true });
@@ -463,6 +487,9 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
     setSelectedAnnotationId(null);
     setSelectionPopover(null);
     setVisiblePages({ 1: true, 2: true });
+    setOutlineSearch('');
+    setSelectedOutline(null);
+    setCollapsedOutlineIds(new Set());
 
     const load = async () => {
       try {
@@ -505,6 +532,71 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
       }
     };
   }, [pdfPath, isVaultFile, pdfKey]);
+
+  // Load PDF outline (bookmarks) and resolve target page numbers in background batches
+  useEffect(() => {
+    if (!pdfDoc) {
+      setOutline([]);
+      setOutlinePageMap({});
+      setOutlineLoading(false);
+      setCollapsedOutlineIds(new Set());
+      setSelectedOutline(null);
+      return;
+    }
+
+    let cancelled = false;
+    setOutlineLoading(true);
+    setOutline([]);
+    setOutlinePageMap({});
+
+    const loadOutline = async () => {
+      try {
+        const rawOutline = await pdfDoc.getOutline().catch(() => null);
+        if (cancelled) return;
+
+        const normalized = normalizePdfOutline(
+          rawOutline as RawPdfOutlineNode[] | null | undefined
+        );
+        setOutline(normalized);
+        setCollapsedOutlineIds(collectInitiallyCollapsedIds(normalized));
+        setOutlineLoading(false);
+
+        const itemsWithDest = flattenOutlineItems(normalized).filter(
+          (item) => item.dest !== null
+        );
+        const batchSize = 20;
+        for (let i = 0; i < itemsWithDest.length; i += batchSize) {
+          if (cancelled) return;
+          const batch = itemsWithDest.slice(i, i + batchSize);
+          const resolvedEntries = await Promise.all(
+            batch.map(async (item) => {
+              const target = await resolveOutlineDestination(pdfDoc, item.dest);
+              return [item.id, target ? target.pageNumber : null] as const;
+            })
+          );
+          if (cancelled) return;
+          setOutlinePageMap((prev) => {
+            const next = { ...prev };
+            for (const [id, pageNum] of resolvedEntries) {
+              next[id] = pageNum;
+            }
+            return next;
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setOutline([]);
+          setOutlineLoading(false);
+        }
+      }
+    };
+
+    void loadOutline();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfDoc]);
 
   const persistAnnotations = useCallback(
     (updater: (prev: PdfAnnotation[]) => PdfAnnotation[]) => {
@@ -586,6 +678,38 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
       }
     },
     [numPages]
+  );
+
+  const scrollToPagePosition = useCallback(
+    async (pageNumber: number, topPdfY: number | null) => {
+      const clamped = Math.min(Math.max(1, pageNumber), Math.max(1, numPages));
+      setCurrentPage(clamped);
+      setPageInput(String(clamped));
+
+      const stage = stageRef.current;
+      const el = pageElsRef.current.get(clamped);
+      if (topPdfY !== null && pdfDoc && stage && el) {
+        try {
+          const page = await pdfDoc.getPage(clamped);
+          const vp = page.getViewport({ scale: 1 });
+          const [, vy] = vp.convertToViewportPoint(0, topPdfY);
+          const yRatio = Math.min(1, Math.max(0, vy / vp.height));
+          const stageRect = stage.getBoundingClientRect();
+          const elRect = el.getBoundingClientRect();
+          const targetTop = Math.max(
+            0,
+            stage.scrollTop + (elRect.top - stageRect.top) + yRatio * elRect.height - 16
+          );
+          stage.scrollTo({ top: targetTop, behavior: 'smooth' });
+          return;
+        } catch {
+          // Fall back to standard page scroll below
+        }
+      }
+
+      scrollToPage(clamped);
+    },
+    [numPages, pdfDoc, scrollToPage]
   );
 
   const handleFitWidth = useCallback(async () => {
@@ -827,10 +951,142 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
     [numPages]
   );
 
+  const outlineCount = useMemo(() => countOutlineItems(outline), [outline]);
+  const collapsibleOutlineIds = useMemo(() => collectCollapsibleIds(outline), [outline]);
+  const filteredOutline = useMemo(
+    () => filterOutlineItems(outline, outlineSearch),
+    [outline, outlineSearch]
+  );
+  const activeOutlineId = useMemo(() => {
+    if (selectedOutline && selectedOutline.page === currentPage) {
+      return selectedOutline.id;
+    }
+    return findActiveOutlineId(outline, outlinePageMap, currentPage);
+  }, [selectedOutline, currentPage, outline, outlinePageMap]);
+
+  const toggleOutlineCollapse = useCallback((id: string) => {
+    setCollapsedOutlineIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const handleExpandAllOutline = useCallback(() => {
+    setCollapsedOutlineIds(new Set());
+  }, []);
+
+  const handleCollapseAllOutline = useCallback(() => {
+    setCollapsedOutlineIds(new Set(collapsibleOutlineIds));
+  }, [collapsibleOutlineIds]);
+
+  const handleSelectOutlineItem = useCallback(
+    async (item: PdfOutlineItem) => {
+      if (item.dest !== null && pdfDoc) {
+        const target = await resolveOutlineDestination(pdfDoc, item.dest);
+        if (target) {
+          setOutlinePageMap((prev) => ({
+            ...prev,
+            [item.id]: target.pageNumber,
+          }));
+          setSelectedOutline({ id: item.id, page: target.pageNumber });
+          void scrollToPagePosition(target.pageNumber, target.topPdfY);
+          return;
+        }
+      }
+
+      if (item.url) {
+        void window.snoteAPI.openExternal(item.url);
+        return;
+      }
+
+      if (item.items.length > 0) {
+        toggleOutlineCollapse(item.id);
+      }
+    },
+    [pdfDoc, scrollToPagePosition, toggleOutlineCollapse]
+  );
+
+  const renderOutlineNodes = (items: PdfOutlineItem[], depth = 0): React.ReactNode => {
+    const isSearching = outlineSearch.trim().length > 0;
+    return items.map((item) => {
+      const hasChildren = item.items.length > 0;
+      const isCollapsed = !isSearching && collapsedOutlineIds.has(item.id);
+      const isActive = item.id === activeOutlineId;
+      const pageNum = outlinePageMap[item.id];
+
+      return (
+        <React.Fragment key={item.id}>
+          <div
+            role="button"
+            tabIndex={0}
+            className={`pdf-bookmark-row ${isActive ? 'active' : ''}`}
+            style={{ paddingLeft: 8 + Math.min(depth, 6) * 14 }}
+            title={item.title}
+            onClick={() => void handleSelectOutlineItem(item)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                void handleSelectOutlineItem(item);
+              }
+            }}
+          >
+            {hasChildren ? (
+              <button
+                type="button"
+                className="pdf-bookmark-toggle"
+                title={isCollapsed ? '展开子书签' : '折叠子书签'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleOutlineCollapse(item.id);
+                }}
+              >
+                {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+              </button>
+            ) : (
+              <span className="pdf-bookmark-toggle-spacer" />
+            )}
+
+            <span
+              className="pdf-bookmark-title"
+              style={{
+                fontWeight: item.bold ? 600 : undefined,
+                fontStyle: item.italic ? 'italic' : undefined,
+              }}
+            >
+              {item.title}
+            </span>
+
+            {typeof pageNum === 'number' ? (
+              <span className="pdf-bookmark-page">P{pageNum}</span>
+            ) : !item.dest && item.url ? (
+              <ExternalLink size={11} className="pdf-bookmark-ext" />
+            ) : null}
+          </div>
+
+          {hasChildren && !isCollapsed && renderOutlineNodes(item.items, depth + 1)}
+        </React.Fragment>
+      );
+    });
+  };
+
   return (
     <div className="pdf-viewer-root">
       <div className="pdf-toolbar">
         <div className="pdf-toolbar-group">
+          <button
+            type="button"
+            className={`pill-btn ${bookmarksOpen ? 'active' : ''}`}
+            style={{ height: 24, fontSize: 11, padding: '0 8px' }}
+            title="显示/隐藏 PDF 书签"
+            onClick={() => setBookmarksOpen((v) => !v)}
+          >
+            <Bookmark size={12} />
+            书签
+            {outlineCount > 0 && <span className="badge-count">{outlineCount}</span>}
+          </button>
+
           <button
             className="icon-btn icon-btn-sm"
             disabled={currentPage <= 1}
@@ -961,6 +1217,73 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
       </div>
 
       <div className="pdf-body">
+        {bookmarksOpen && (
+          <aside className="pdf-bookmarks-pane">
+            <div className="pdf-bookmarks-header">
+              <div className="pdf-bookmarks-header-top">
+                <strong>书签 ({outlineCount})</strong>
+                {collapsibleOutlineIds.length > 0 && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      onClick={handleExpandAllOutline}
+                      title="展开全部书签"
+                    >
+                      展开
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      onClick={handleCollapseAllOutline}
+                      title="折叠全部书签"
+                    >
+                      折叠
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div style={{ position: 'relative', marginTop: 8 }}>
+                <input
+                  className="search-input"
+                  style={{ height: 26, paddingLeft: 26, fontSize: 12 }}
+                  placeholder="搜索书签…"
+                  value={outlineSearch}
+                  onChange={(e) => setOutlineSearch(e.target.value)}
+                />
+                <Search
+                  size={12}
+                  style={{
+                    position: 'absolute',
+                    left: 8,
+                    top: 7,
+                    color: 'var(--text-faint)',
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="pdf-bookmarks-list">
+              {loading || outlineLoading ? (
+                <div className="empty-state" style={{ fontSize: 12 }}>
+                  正在加载书签…
+                </div>
+              ) : outline.length === 0 ? (
+                <div className="empty-state" style={{ fontSize: 12 }}>
+                  当前 PDF 暂无书签目录
+                </div>
+              ) : filteredOutline.length === 0 ? (
+                <div className="empty-state" style={{ fontSize: 12 }}>
+                  没有匹配的书签
+                </div>
+              ) : (
+                renderOutlineNodes(filteredOutline)
+              )}
+            </div>
+          </aside>
+        )}
+
         <div className="pdf-stage" ref={stageRef}>
           {loading ? (
             <div className="empty-state">正在加载 PDF 文档…</div>

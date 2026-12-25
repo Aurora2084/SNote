@@ -275,6 +275,34 @@ export interface PluginListResponse {
   pluginsDir: string;
 }
 
+export type ImagePasteMode = 'ask' | 'local' | 'picgo';
+
+export interface ClipboardImageData {
+  dataUrl: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  byteLength: number;
+  suggestedName: string;
+}
+
+export interface SaveImageLocalResult {
+  relPath: string;
+  absPath: string;
+}
+
+export interface UploadImagePicgoResult {
+  ok: boolean;
+  url?: string;
+  cachedRelPath?: string;
+  error?: string;
+}
+
+export interface TestPicgoResult {
+  reachable: boolean;
+  message: string;
+}
+
 export interface AppSettings {
   lastVault: string | null;
   recentVaults: string[];
@@ -291,6 +319,9 @@ export interface AppSettings {
   ragChatModel: string;
   servicePresets: LocalServicePreset[];
   disabledPluginIds: string[];
+  imagePasteMode: ImagePasteMode;
+  imageLocalDir: string;
+  picgoServerUrl: string;
 }
 
 export interface HsnipsLoadResult {
@@ -457,5 +488,17 @@ export interface SnoteAPI {
   uninstallPlugin(pluginId: string): Promise<void>;
 
   openExternal(url: string): Promise<void>;
+  readClipboardImage(): Promise<ClipboardImageData | null>;
+  savePastedImageLocal(params: {
+    dataUrl: string;
+    filename: string;
+    targetDir?: string;
+  }): Promise<SaveImageLocalResult>;
+  uploadImageToPicgo(params: {
+    dataUrl: string;
+    filename: string;
+    serverUrl?: string;
+  }): Promise<UploadImagePicgoResult>;
+  testPicgoServer(serverUrl?: string): Promise<TestPicgoResult>;
   onVaultChanged(callback: (index: VaultIndex) => void): () => void;
 }

@@ -100,6 +100,11 @@ const api: SnoteAPI = {
     ipcRenderer.invoke('plugin:uninstall', pluginId),
 
   openExternal: (url: string) => ipcRenderer.invoke('app:openExternal', url),
+  readClipboardImage: () => ipcRenderer.invoke('clipboard:readImage'),
+  savePastedImageLocal: (params) => ipcRenderer.invoke('image:saveLocal', params),
+  uploadImageToPicgo: (params) => ipcRenderer.invoke('image:uploadPicgo', params),
+  testPicgoServer: (serverUrl?: string) =>
+    ipcRenderer.invoke('image:testPicgo', serverUrl),
   onVaultChanged: (callback: (index: VaultIndex) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, index: VaultIndex) => {
       callback(index);

@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SNote 背单词与词典双链</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">V</span>
+        <div>
+          <div class="brand-title">Vocab &amp; Links</div>
+          <div class="brand-sub" id="db-badge">加载独立数据库…</div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist">
+        <button class="nav-tab active" data-tab="study">
+          今日背诵 <span class="badge" id="due-badge">0</span>
+        </button>
+        <button class="nav-tab" data-tab="dict">本地词典</button>
+        <button class="nav-tab" data-tab="vocab">生词本 &amp; 双链</button>
+        <button class="nav-tab" data-tab="graph">双链图谱</button>
+        <button class="nav-tab" data-tab="db">词库与数据库</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button class="btn btn-ghost btn-sm" id="theme-toggle" title="切换明暗主题">☀ / ☾</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- TAB 1: STUDY -->
+      <section class="tab-panel active" id="tab-study">
+        <div class="study-toolbar">
+          <div class="row-gap" style="flex-wrap:wrap;">
+            <div class="segmented">
+              <button class="seg-btn active" data-mode="flashcard">闪卡模式</button>
+              <button class="seg-btn" data-mode="spelling">拼写模式</button>
+            </div>
+            <label class="checkbox-label">
+              <input type="checkbox" id="study-ahead-toggle" />
+              <span>提前复习全部生词</span>
+            </label>
+          </div>
+          <div class="row-gap" style="flex-wrap:wrap;">
+            <select id="smart-select-tag" class="select" style="width:auto;" title="选择选词词库标签">
+              <option value="">全部词库</option>
+              <option value="英一&amp;托福通用">英一&amp;托福通用</option>
+              <option value="考研英一">考研英一</option>
+              <option value="TOEFL">TOEFL</option>
+            </select>
+            <select id="random-select-pool" class="select" style="width:auto;" title="随机选词来源范围">
+              <option value="all" selected>全词库随机</option>
+              <option value="new_dict">词典新词随机</option>
+              <option value="vocab">仅生词本随机</option>
+            </select>
+            <select id="smart-select-count" class="select" style="width:auto;" title="单次选词数量">
+              <option value="10">10 词</option>
+              <option value="15">15 词</option>
+              <option value="20" selected>20 词</option>
+              <option value="30">30 词</option>
+              <option value="50">50 词</option>
+            </select>
+            <button class="btn btn-primary btn-sm" id="btn-smart-select" title="根据艾宾浩斯遗忘曲线 R=exp(-t/S)、错误次数与双链密度动态加权选词">
+              🎯 遗忘曲线选词
+            </button>
+            <button class="btn btn-accent-alt btn-sm" id="btn-random-select" title="按所选词库与范围随机抽取单词开始背诵">
+              🎲 随机选词
+            </button>
+            <button class="btn btn-ghost btn-sm" id="btn-shuffle-queue" title="随机打乱当前背诵队列顺序">
+              🔀 洗牌
+            </button>
+            <div class="study-progress" id="study-progress-text">0 / 0</div>
+          </div>
+        </div>
+
+        <div id="study-stage" class="study-stage"></div>
+      </section>
+
+      <!-- TAB 2: LOCAL DICTIONARY -->
+      <section class="tab-panel" id="tab-dict">
+        <div class="dict-header">
+          <div class="search-row">
+            <input id="dict-search-input" class="input input-lg" type="text" placeholder="输入英文单词或中文释义查询本地词典（离线即时检索）…" />
+            <button class="btn btn-ghost" id="btn-random-dict" style="flex-shrink:0;" title="从当前筛选的本地词典中随机抽取词条浏览">🎲 随机抽看</button>
+            <button class="btn btn-primary" id="btn-open-add-word" style="flex-shrink:0;">+ 手动建词</button>
+          </div>
+          <div class="tag-pills" id="dict-tag-pills"></div>
+        </div>
+        <div id="manual-add-panel" class="card hidden" style="margin-bottom: 14px;">
+          <div class="card-title">手动添加单词到独立数据库</div>
+          <div class="form-grid">
+            <input id="add-word-name" class="input" placeholder="单词 (如 Hamiltonian)" />
+            <input id="add-word-phonetic" class="input" placeholder="音标 (如 /ˌhæmɪlˈtəʊniən/)" />
+            <input id="add-word-pos" class="input" placeholder="词性 (如 n./adj.)" />
+            <input id="add-word-zh" class="input" placeholder="中文释义" />
+          </div>
+          <textarea id="add-word-notes" class="textarea" rows="2" placeholder="助记笔记（支持 [[双链]]，例如：与 [[Lagrangian]] 对比记忆）"></textarea>
+          <div class="row-end" style="margin-top: 8px;">
+            <button class="btn btn-ghost btn-sm" id="btn-cancel-add-word">取消</button>
+            <button class="btn btn-primary btn-sm" id="btn-confirm-add-word">保存到生词本</button>
+          </div>
+        </div>
+        <div id="dict-results" class="dict-results"></div>
+      </section>
+
+      <!-- TAB 3: VOCAB & BIDIRECTIONAL LINKS -->
+      <section class="tab-panel" id="tab-vocab">
+        <div class="vocab-layout">
+          <aside class="vocab-sidebar">
+            <div class="vocab-filters">
+              <input id="vocab-search-input" class="input" type="text" placeholder="筛选生词或笔记…" />
+              <select id="vocab-status-filter" class="select">
+                <option value="">全部状态</option>
+                <option value="new">New 新词</option>
+                <option value="learning">Learning 学习中</option>
+                <option value="review">Review 复习中</option>
+                <option value="mastered">Mastered 已掌握</option>
+              </select>
+            </div>
+            <div id="vocab-list" class="vocab-list"></div>
+          </aside>
+
+          <div class="vocab-detail" id="vocab-detail">
+            <div class="empty-state">从左侧选择一个单词，查看其释义、记忆笔记与独立双链网络。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: WORD GRAPH -->
+      <section class="tab-panel" id="tab-graph">
+        <div class="graph-toolbar">
+          <div class="row-gap">
+            <button class="btn btn-sm btn-primary" id="graph-mode-all">全局双链图谱</button>
+            <button class="btn btn-sm btn-ghost" id="graph-mode-local">当前词局部图谱</button>
+            <span class="muted-text" id="graph-stats-text"></span>
+          </div>
+          <div class="legend">
+            <span class="dot dot-new"></span>新词
+            <span class="dot dot-learning"></span>学习中
+            <span class="dot dot-review"></span>复习中
+            <span class="dot dot-mastered"></span>已掌握
+          </div>
+        </div>
+        <div class="graph-canvas-wrap">
+          <canvas id="word-graph-canvas"></canvas>
+          <div id="graph-tooltip" class="graph-tooltip hidden"></div>
+        </div>
+      </section>
+
+      <!-- TAB 5: DICT & DB MANAGEMENT -->
+      <section class="tab-panel" id="tab-db">
+        <div class="db-grid">
+          <div class="card">
+            <div class="card-title">独立数据库 (SQLite)</div>
+            <div class="kv-list" id="db-info-list"></div>
+            <div class="row-gap" style="margin-top: 12px; flex-wrap: wrap;">
+              <a class="btn btn-primary btn-sm" href="/api/db/download" download="vocab.db">下载 vocab.db 备份</a>
+              <a class="btn btn-ghost btn-sm" href="/api/db/export-json" download="vocab-backup.json">导出 JSON 备份</a>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">接入外部本地词典</div>
+            <p class="muted-text" style="margin-bottom: 10px;">
+              支持 <strong>ECDICT CSV</strong>、<strong>JSON</strong>、<strong>TSV</strong>（<code>word\tphonetic\tmeaning</code>）或纯单词列表 <code>.txt</code>。导入后全部离线写入本地数据库索引。
+            </p>
+            <div class="row-gap" style="margin-bottom: 10px;">
+              <input id="import-dict-path" class="input" type="text" placeholder="输入本地词典文件路径，例如 D:\dicts\ecdict.csv" />
+              <button class="btn btn-primary btn-sm" id="btn-import-path">从路径导入</button>
+            </div>
+            <div class="row-gap">
+              <input id="import-dict-file" type="file" accept=".csv,.json,.tsv,.txt,.dict" class="input" />
+              <button class="btn btn-ghost btn-sm" id="btn-import-file">上传并导入</button>
+            </div>
+            <div id="import-result" class="muted-text" style="margin-top: 8px;"></div>
+          </div>
+
+          <div class="card" style="grid-column: 1 / -1;">
+            <div class="row-gap" style="justify-content: space-between; flex-wrap: wrap; margin-bottom: 10px;">
+              <div class="card-title" style="margin-bottom: 0;">从本地词典一键添加词书到生词本</div>
+              <label class="checkbox-label">
+                <input type="checkbox" id="deck-random-toggle" checked />
+                <span>🎲 随机抽取导入（避免按字母顺序导入）</span>
+              </label>
+            </div>
+            <div id="deck-tag-buttons" class="row-gap" style="flex-wrap: wrap;"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

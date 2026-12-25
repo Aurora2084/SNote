@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -11,6 +11,12 @@ import type {
 } from '../shared/types';
 import { getBaseNameNoExt, normalizeRelPath } from '../shared/wikilink';
 import { AnnotationService } from './annotationService';
+import {
+  buildDefaultImageName,
+  saveImageToVault,
+  testPicgoServer,
+  uploadImageViaPicgo,
+} from './imageService';
 import {
   ensurePortableLayoutSync,
   resolvePortableRagPath,
@@ -824,6 +830,60 @@ function registerIpcHandlers(): void {
     } catch {
       // ignore invalid URLs
     }
+  });
+
+  ipcMain.handle('clipboard:readImage', async () => {
+    const img = clipboard.readImage();
+    if (img.isEmpty()) {
+      return null;
+    }
+    const pngBuffer = img.toPNG();
+    const { width, height } = img.getSize();
+    return {
+      dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
+      mimeType: 'image/png',
+      width,
+      height,
+      byteLength: pngBuffer.byteLength,
+      suggestedName: buildDefaultImageName('png'),
+    };
+  });
+
+  ipcMain.handle(
+    'image:saveLocal',
+    async (
+      _event,
+      params: { dataUrl: string; filename: string; targetDir?: string }
+    ) => {
+      const settings = await settingsService.load();
+      return saveImageToVault(vaultService.getVaultPath(), {
+        dataUrl: params.dataUrl,
+        filename: params.filename,
+        targetDir: params.targetDir ?? settings.imageLocalDir,
+      });
+    }
+  );
+
+  ipcMain.handle(
+    'image:uploadPicgo',
+    async (
+      _event,
+      params: { dataUrl: string; filename: string; serverUrl?: string }
+    ) => {
+      const settings = await settingsService.load();
+      return uploadImageViaPicgo({
+        dataUrl: params.dataUrl,
+        filename: params.filename,
+        serverUrl: params.serverUrl ?? settings.picgoServerUrl,
+        vaultPath: vaultService.getVaultPath() || undefined,
+        tempBaseDir: portablePaths?.tempDir,
+      });
+    }
+  );
+
+  ipcMain.handle('image:testPicgo', async (_event, serverUrl?: string) => {
+    const settings = await settingsService.load();
+    return testPicgoServer(serverUrl ?? settings.picgoServerUrl);
   });
 }
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, FolderOpen, X, XCircle } from 'lucide-react';
-import type { AppSettings, TypstCheckResult } from '../../shared/types';
+import type { AppSettings, TestPicgoResult, TypstCheckResult } from '../../shared/types';
 
 interface SettingsModalProps {
   open: boolean;
@@ -31,6 +31,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [ragEmbModel, setRagEmbModel] = useState(settings.ragEmbeddingModel);
   const [ragChatModel, setRagChatModel] = useState(settings.ragChatModel);
   const [ragRebuildMsg, setRagRebuildMsg] = useState<string | null>(null);
+  const [imageLocalDirInput, setImageLocalDirInput] = useState(
+    settings.imageLocalDir
+  );
+  const [picgoUrlInput, setPicgoUrlInput] = useState(settings.picgoServerUrl);
+  const [picgoTestResult, setPicgoTestResult] = useState<TestPicgoResult | null>(
+    null
+  );
 
   useEffect(() => {
     if (open) {
@@ -41,6 +48,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setRagEmbModel(settings.ragEmbeddingModel);
       setRagChatModel(settings.ragChatModel);
       setRagRebuildMsg(null);
+      setImageLocalDirInput(settings.imageLocalDir);
+      setPicgoUrlInput(settings.picgoServerUrl);
+      setPicgoTestResult(null);
       void window.snoteAPI.checkTypst(settings.typstPath).then(setCheckResult);
     }
   }, [open, settings]);
@@ -51,6 +61,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     await onUpdateSettings({ typstPath: typstPathInput.trim() || 'typst' });
     const res = await window.snoteAPI.checkTypst(typstPathInput.trim() || 'typst');
     setCheckResult(res);
+  };
+
+  const testPicgo = async () => {
+    const nextLocalDir = imageLocalDirInput.trim() || 'Assets';
+    const nextUrl = picgoUrlInput.trim() || 'http://127.0.0.1:36677/upload';
+    setImageLocalDirInput(nextLocalDir);
+    setPicgoUrlInput(nextUrl);
+    await onUpdateSettings({
+      imageLocalDir: nextLocalDir,
+      picgoServerUrl: nextUrl,
+    });
+    const res = await window.snoteAPI.testPicgoServer(nextUrl);
+    setPicgoTestResult(res);
   };
 
   return (
@@ -148,6 +171,115 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 void onUpdateSettings({ autoUpdateLinks: e.target.checked })
               }
             />
+          </div>
+
+          <div
+            style={{
+              borderTop: '1px solid var(--border-subtle)',
+              paddingTop: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div className="settings-row">
+              <div className="settings-label">
+                <strong>图片粘贴与图床 (PicGo)</strong>
+                <span>粘贴剪切板图片时选择保存到本地 Vault 目录或上传到 PicGo 图床</span>
+              </div>
+              <div className="segmented">
+                <button
+                  className={`segmented-btn ${settings.imagePasteMode === 'ask' ? 'active' : ''}`}
+                  onClick={() => void onUpdateSettings({ imagePasteMode: 'ask' })}
+                >
+                  每次询问
+                </button>
+                <button
+                  className={`segmented-btn ${settings.imagePasteMode === 'local' ? 'active' : ''}`}
+                  onClick={() => void onUpdateSettings({ imagePasteMode: 'local' })}
+                >
+                  保存到本地
+                </button>
+                <button
+                  className={`segmented-btn ${settings.imagePasteMode === 'picgo' ? 'active' : ''}`}
+                  onClick={() => void onUpdateSettings({ imagePasteMode: 'picgo' })}
+                >
+                  上传到 PicGo
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span
+                style={{
+                  fontSize: 12,
+                  color: 'var(--text-muted)',
+                  width: 96,
+                  flexShrink: 0,
+                }}
+              >
+                本地保存目录
+              </span>
+              <input
+                className="search-input"
+                value={imageLocalDirInput}
+                onChange={(e) => setImageLocalDirInput(e.target.value)}
+                onBlur={() => {
+                  const trimmed = imageLocalDirInput.trim() || 'Assets';
+                  setImageLocalDirInput(trimmed);
+                  if (trimmed !== settings.imageLocalDir) {
+                    void onUpdateSettings({ imageLocalDir: trimmed });
+                  }
+                }}
+                placeholder="Assets"
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span
+                style={{
+                  fontSize: 12,
+                  color: 'var(--text-muted)',
+                  width: 96,
+                  flexShrink: 0,
+                }}
+              >
+                PicGo-Server
+              </span>
+              <input
+                className="search-input"
+                value={picgoUrlInput}
+                onChange={(e) => setPicgoUrlInput(e.target.value)}
+                placeholder="http://127.0.0.1:36677/upload"
+              />
+              <button className="pill-btn" onClick={() => void testPicgo()}>
+                测试并保存
+              </button>
+            </div>
+
+            {picgoTestResult && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 12,
+                  color: picgoTestResult.reachable ? 'var(--success)' : 'var(--danger)',
+                }}
+              >
+                {picgoTestResult.reachable ? (
+                  <>
+                    <CheckCircle2 size={14} />
+                    <span>{picgoTestResult.message}</span>
+                  </>
+                ) : (
+                  <>
+                    <XCircle size={14} />
+                    <span>{picgoTestResult.message}</span>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           <div

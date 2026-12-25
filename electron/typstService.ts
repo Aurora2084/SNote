@@ -10,6 +10,7 @@ import type {
   TypstDiagnostic,
 } from '../shared/types';
 import { preprocessTypstForPreview } from '../shared/wikilink';
+import { resolveRemoteImagesForTypst } from './imageService';
 
 const execFileAsync = promisify(execFile);
 
@@ -215,7 +216,11 @@ export class TypstService {
       params.allRelPaths,
       { theme: params.theme, forPdf: false }
     );
-    const fullSource = preamble + processedBody;
+    const resolvedBody = await resolveRemoteImagesForTypst(
+      processedBody,
+      params.vaultPath
+    );
+    const fullSource = preamble + resolvedBody;
 
     try {
       await fs.mkdir(noteDir, { recursive: true });
@@ -341,9 +346,13 @@ export class TypstService {
       params.allRelPaths,
       { theme: 'light', forPdf: true }
     );
+    const resolvedBody = await resolveRemoteImagesForTypst(
+      processedBody,
+      params.vaultPath
+    );
 
     try {
-      await fs.writeFile(tempInputPath, preamble + processedBody, 'utf-8');
+      await fs.writeFile(tempInputPath, preamble + resolvedBody, 'utf-8');
       const result = await this.runTypst(
         typstBin,
         [

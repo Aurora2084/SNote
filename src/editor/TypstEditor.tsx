@@ -3,6 +3,7 @@ import {
   Copy,
   Database,
   ExternalLink,
+  ImagePlus,
   Link2,
   PenTool,
   Plus,
@@ -72,6 +73,14 @@ interface TypstEditorProps {
   onCreateSketchAndInsert?: () => void;
   onSearchInRag?: (query: string) => void;
   onOpenRefactorModal?: () => void;
+  onPasteImage?: (payload: {
+    dataUrl: string;
+    mimeType: string;
+    suggestedName: string;
+    from: number;
+    to: number;
+  }) => void;
+  onTriggerClipboardImagePaste?: (range: { from: number; to: number }) => void;
 }
 
 function createThemeExtension(theme: 'dark' | 'light', fontSize: number) {
@@ -177,6 +186,8 @@ export const TypstEditor: React.FC<TypstEditorProps> = ({
   onCreateSketchAndInsert,
   onSearchInRag,
   onOpenRefactorModal,
+  onPasteImage,
+  onTriggerClipboardImagePaste,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -218,6 +229,7 @@ export const TypstEditor: React.FC<TypstEditorProps> = ({
     onChange,
     onCursorChange,
     onNavigateLink,
+    onPasteImage,
   });
   latestPropsRef.current = {
     relPath,
@@ -228,6 +240,7 @@ export const TypstEditor: React.FC<TypstEditorProps> = ({
     onChange,
     onCursorChange,
     onNavigateLink,
+    onPasteImage,
   };
 
   const suppressExternalSyncRef = useRef(false);
@@ -281,6 +294,53 @@ export const TypstEditor: React.FC<TypstEditorProps> = ({
           ...searchKeymap,
         ]),
         themeCompartment.of(createThemeExtension(theme, fontSize)),
+        EditorView.domEventHandlers({
+          paste(event, view) {
+            const dt = event.clipboardData;
+            const handler = latestPropsRef.current.onPasteImage;
+            if (!dt || !handler) return false;
+            const plain = dt.getData('text/plain');
+            if (plain && plain.trim().length > 0) return false;
+
+            let imageFile: File | null = null;
+            if (dt.items) {
+              for (const item of Array.from(dt.items)) {
+                if (item.kind === 'file' && item.type.startsWith('image/')) {
+                  imageFile = item.getAsFile();
+                  if (imageFile) break;
+                }
+              }
+            }
+            if (!imageFile && dt.files) {
+              for (const file of Array.from(dt.files)) {
+                if (file.type.startsWith('image/')) {
+                  imageFile = file;
+                  break;
+                }
+              }
+            }
+            if (!imageFile) return false;
+
+            event.preventDefault();
+            const sel = view.state.selection.main;
+            const mimeType = imageFile.type || 'image/png';
+            const suggestedName = imageFile.name || '';
+            const reader = new FileReader();
+            reader.onload = () => {
+              if (typeof reader.result === 'string') {
+                handler({
+                  dataUrl: reader.result,
+                  mimeType,
+                  suggestedName,
+                  from: sel.from,
+                  to: sel.to,
+                });
+              }
+            };
+            reader.readAsDataURL(imageFile);
+            return true;
+          },
+        }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !suppressExternalSyncRef.current) {
             latestPropsRef.current.onChange(update.state.doc.toString());
@@ -742,14 +802,34 @@ export const TypstEditor: React.FC<TypstEditorProps> = ({
           <button
             className="context-menu-item"
             onClick={() => {
+              const range = { from: ctxMenu.from, to: ctxMenu.to };
               void navigator.clipboard.readText().then((clip) => {
-                replaceRange(ctxMenu.from, ctxMenu.to, clip);
+                if (clip) {
+                  replaceRange(range.from, range.to, clip);
+                } else if (onTriggerClipboardImagePaste) {
+                  setCtxMenu(null);
+                  onTriggerClipboardImagePaste(range);
+                }
               });
             }}
           >
             <ClipboardPaste size={13} />
             粘贴
           </button>
+
+          {onTriggerClipboardImagePaste && (
+            <button
+              className="context-menu-item"
+              onClick={() => {
+                const range = { from: ctxMenu.from, to: ctxMenu.to };
+                setCtxMenu(null);
+                onTriggerClipboardImagePaste(range);
+              }}
+            >
+              <ImagePlus size={13} />
+              粘贴剪切板图片…
+            </button>
+          )}
         </div>
       )}
     </div>
