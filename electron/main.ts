@@ -723,6 +723,9 @@ function registerIpcHandlers(): void {
       const pluginId = preset.id.startsWith('plugin:')
         ? preset.id.slice('plugin:'.length)
         : undefined;
+      if (pluginId) {
+        await pluginManager.syncCatalogUpdates();
+      }
       const pluginDir = pluginId
         ? path.join(pluginManager.getPluginsDir(), pluginId)
         : undefined;
@@ -903,12 +906,16 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
-  void serviceManager.disposeAll();
+  serviceManager.disposeAllSync();
+});
+
+app.on('will-quit', () => {
+  serviceManager.disposeAllSync();
 });
 
 app.on('window-all-closed', () => {
   vaultService.dispose();
-  void serviceManager.disposeAll();
+  serviceManager.disposeAllSync();
   if (process.platform !== 'darwin') {
     app.quit();
   }

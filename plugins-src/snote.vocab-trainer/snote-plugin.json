@@ -1,7 +1,7 @@
 {
   "id": "snote.vocab-trainer",
   "name": "背单词与词典双链",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "SNote Official",
   "description": "离线背单词插件：内置 11,400+ 考研/托福/科研本地英汉词典（支持 ECDICT CSV / JSON / TSV / TXT 导入），独立 SQLite 数据库存储记忆进度与词库，支持艾宾浩斯遗忘曲线选词、多模式随机选词、独立词汇 [[双链]] 与词网图谱。",
   "kind": "custom",

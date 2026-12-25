@@ -112,4 +112,60 @@ describe('ZIP utility and VS Code-style PluginManager', () => {
     const dirInstalled = await mgr.installFromPath(sourceDir, []);
     expect(dirInstalled.manifest.id).toBe('snote.local-dir');
   });
+
+  it('auto-upgrades installed catalog plugins when catalog sha256 changes while preserving data/', async () => {
+    const pluginsDir = await makeTempDir('snote-plug-upg-p-');
+    const catalogDir = await makeTempDir('snote-plug-upg-c-');
+
+    const manifestV1 = {
+      id: 'snote.vocab-trainer',
+      name: 'Vocab Trainer',
+      version: '1.0.0',
+      publisher: 'SNote Official',
+      description: 'v1',
+      kind: 'custom' as const,
+      defaultUrl: 'http://127.0.0.1:8790',
+      startCommand: 'python "${pluginDir}/vocab_server.py"',
+    };
+
+    const zipV1 = createZipBuffer([
+      { name: 'snote-plugin.json', data: Buffer.from(JSON.stringify(manifestV1), 'utf-8') },
+      { name: 'vocab_server.py', data: Buffer.from('VERSION = "1.0.0"\n', 'utf-8') },
+    ]);
+    const shaV1 = createHash('sha256').update(zipV1).digest('hex');
+    await fs.writeFile(path.join(catalogDir, 'v1.zip'), zipV1);
+    await fs.writeFile(
+      path.join(catalogDir, 'catalog.json'),
+      JSON.stringify([{ ...manifestV1, packageFile: 'v1.zip', sha256: shaV1, sizeBytes: zipV1.length }]),
+      'utf-8'
+    );
+
+    const mgr = new PluginManager(pluginsDir, catalogDir, new ServiceManager());
+    const inst = await mgr.installFromCatalog('snote.vocab-trainer', []);
+    await fs.mkdir(path.join(inst.installPath, 'data'), { recursive: true });
+    await fs.writeFile(path.join(inst.installPath, 'data', 'vocab.db'), 'USER_DB_DATA', 'utf-8');
+
+    // Simulate SNote installer updating extensions/catalog.json with v1.1.0
+    const manifestV2 = { ...manifestV1, version: '1.1.0', description: 'v1.1 random select' };
+    const zipV2 = createZipBuffer([
+      { name: 'snote-plugin.json', data: Buffer.from(JSON.stringify(manifestV2), 'utf-8') },
+      { name: 'vocab_server.py', data: Buffer.from('VERSION = "1.1.0"\n# random-select\n', 'utf-8') },
+    ]);
+    const shaV2 = createHash('sha256').update(zipV2).digest('hex');
+    await fs.writeFile(path.join(catalogDir, 'v2.zip'), zipV2);
+    await fs.writeFile(
+      path.join(catalogDir, 'catalog.json'),
+      JSON.stringify([{ ...manifestV2, packageFile: 'v2.zip', sha256: shaV2, sizeBytes: zipV2.length }]),
+      'utf-8'
+    );
+
+    const afterSync = await mgr.listPlugins([]);
+    expect(afterSync.installed[0].manifest.version).toBe('1.1.0');
+    expect(
+      await fs.readFile(path.join(inst.installPath, 'vocab_server.py'), 'utf-8')
+    ).toContain('random-select');
+    expect(
+      await fs.readFile(path.join(inst.installPath, 'data', 'vocab.db'), 'utf-8')
+    ).toBe('USER_DB_DATA');
+  });
 });

@@ -205,9 +205,27 @@ class VocabServerTests(unittest.TestCase):
             with opener.open(deck_req, timeout=5) as resp:
                 deck_payload = json.loads(resp.read().decode("utf-8"))
             self.assertEqual(deck_payload["added"], 5)
+
+            # GET /api/health
+            with opener.open(f"{base}/api/health", timeout=5) as resp:
+                health = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(health["ok"])
+            self.assertEqual(health["service"], "snote.vocab-trainer")
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_exclusive_port_binding_blocks_duplicate_listener(self):
+        static_dir = Path(__file__).resolve().parent / "static"
+        handler = vocab_server.make_handler(self.db, static_dir)
+        srv1 = vocab_server.ExclusiveThreadingHTTPServer(("127.0.0.1", 0), handler)
+        port = srv1.server_address[1]
+        try:
+            with self.assertRaises(OSError):
+                srv2 = vocab_server.ExclusiveThreadingHTTPServer(("127.0.0.1", port), handler)
+                srv2.server_close()
+        finally:
+            srv1.server_close()
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
@@ -111,6 +111,98 @@ function appendLogLines(logs: string[], chunk: string, maxLines = 80): void {
 export class ServiceManager {
   private managed = new Map<string, ManagedProcessEntry>();
 
+  private killPidTreeSync(pid: number): void {
+    if (process.platform === 'win32') {
+      try {
+        execFileSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } catch {
+        // ignore if already exited
+      }
+    } else {
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  private async reclaimStaleLoopbackPort(rawUrl: string): Promise<void> {
+    let target: URL;
+    try {
+      target = validateLoopbackUrl(rawUrl);
+    } catch {
+      return;
+    }
+    const port = Number(target.port);
+    if (!port || Number.isNaN(port)) return;
+
+    // 1. Try graceful POST /api/shutdown first
+    await new Promise<void>((resolve) => {
+      const mod = target.protocol === 'https:' ? https : http;
+      const req = mod.request(
+        {
+          hostname: target.hostname,
+          port,
+          path: '/api/shutdown',
+          method: 'POST',
+          timeout: 1000,
+          headers: { 'Content-Type': 'application/json', 'Content-Length': 2 },
+        },
+        (res) => {
+          res.resume();
+          resolve();
+        }
+      );
+      req.on('timeout', () => {
+        req.destroy();
+        resolve();
+      });
+      req.on('error', () => resolve());
+      req.write('{}');
+      req.end();
+    });
+
+    if (process.platform === 'win32') {
+      try {
+        const netstatOut = execFileSync('netstat', ['-ano', '-p', 'TCP'], {
+          encoding: 'utf-8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+          windowsHide: true,
+        });
+        const pids = new Set<number>();
+        const suffix = `:${port}`;
+        for (const line of netstatOut.split(/\r?\n/)) {
+          const parts = line.trim().split(/\s+/);
+          if (
+            parts.length >= 5 &&
+            (parts[1] === `127.0.0.1${suffix}` || parts[1] === `[::1]${suffix}`) &&
+            parts[3].toUpperCase() === 'LISTENING'
+          ) {
+            const pid = Number(parts[4]);
+            if (pid > 0 && pid !== process.pid) {
+              pids.add(pid);
+            }
+          }
+        }
+        for (const pid of pids) {
+          this.killPidTreeSync(pid);
+        }
+        if (pids.size > 0) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      } catch {
+        // ignore if netstat unavailable
+      }
+    }
+  }
   private killPidTree(pid: number): Promise<void> {
     return new Promise((resolve) => {
       if (process.platform === 'win32') {
@@ -162,6 +254,13 @@ export class ServiceManager {
     const existing = this.managed.get(preset.id);
     if (existing && existing.child.exitCode === null) {
       return this.getStatus(preset.id, existing.detectedUrl || preset.url);
+    }
+
+    if (preset.id.startsWith('plugin:') && preset.kind !== 'jupyter') {
+      const preProbe = await probeLoopbackUrl(preset.url, 600);
+      if (preProbe.reachable) {
+        await this.reclaimStaleLoopbackPort(preset.url);
+      }
     }
 
     const commandLine = expandServicePlaceholders(preset.command.trim(), ctx);
@@ -248,6 +347,15 @@ export class ServiceManager {
     };
   }
 
+  disposeAllSync(): void {
+    const entries = Array.from(this.managed.entries());
+    this.managed.clear();
+    for (const [, entry] of entries) {
+      if (entry.child.pid) {
+        this.killPidTreeSync(entry.child.pid);
+      }
+    }
+  }
   async disposeAll(): Promise<void> {
     const entries = Array.from(this.managed.entries());
     this.managed.clear();

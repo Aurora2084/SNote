@@ -11,7 +11,9 @@ import math
 import os
 import random
 import re
+import socket
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -19,6 +21,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+SERVER_VERSION = "1.1.0"
 WIKILINK_RE = re.compile(r"\[\[([^\]|#\r\n]+?)(?:\|([^\]\r\n]+?))?\]\]")
 
 RELATION_TYPES = {
@@ -1333,6 +1336,7 @@ def make_handler(db: VocabDatabase, static_dir: Path):
             self.send_response(200)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
             if download_name:
                 self.send_header("Content-Disposition", f'attachment; filename="{download_name}"')
             self.end_headers()
@@ -1349,6 +1353,15 @@ def make_handler(db: VocabDatabase, static_dir: Path):
             qs = urllib.parse.parse_qs(parsed.query)
 
             try:
+                if path == "/api/health":
+                    return self._send_json(
+                        {
+                            "ok": True,
+                            "service": "snote.vocab-trainer",
+                            "version": SERVER_VERSION,
+                            "pid": os.getpid(),
+                        }
+                    )
                 if path == "/api/stats":
                     return self._send_json(db.get_stats())
                 if path == "/api/dict/search":
@@ -1375,7 +1388,7 @@ def make_handler(db: VocabDatabase, static_dir: Path):
                     ahead = qs.get("ahead", ["0"])[0] == "1"
                     limit = int(qs.get("limit", ["30"])[0])
                     return self._send_json({"cards": db.get_due_cards(limit=limit, include_ahead=ahead)})
-                if path == "/api/study/random":
+                if path in ("/api/study/random", "/api/study/random-select"):
                     count = int(qs.get("count", ["20"])[0])
                     tag = qs.get("tag", [""])[0]
                     pool = qs.get("pool", ["all"])[0]
@@ -1439,7 +1452,7 @@ def make_handler(db: VocabDatabase, static_dir: Path):
                         fill_from_dict=bool(body.get("fill_from_dict", True)),
                     )
                     return self._send_json(res)
-                if path == "/api/study/random-select":
+                if path in ("/api/study/random-select", "/api/study/random"):
                     res = db.random_select_words(
                         count=int(body.get("count", 20)),
                         tag=str(body.get("tag", "")),
@@ -1447,6 +1460,10 @@ def make_handler(db: VocabDatabase, static_dir: Path):
                         status=str(body.get("status", "")),
                     )
                     return self._send_json(res)
+                if path == "/api/shutdown":
+                    self._send_json({"shutting_down": True, "pid": os.getpid()})
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                    return
                 if path == "/api/links":
                     target_id = body.get("target_word_id")
                     if not target_id and body.get("target_word"):
@@ -1527,6 +1544,66 @@ def make_handler(db: VocabDatabase, static_dir: Path):
     return VocabHandler
 
 
+class ExclusiveThreadingHTTPServer(ThreadingHTTPServer):
+    """
+    Prevent Windows SO_REUSEADDR multi-process port hijacking where stale and new
+    vocab_server.py processes simultaneously listen on 127.0.0.1:8790.
+    """
+
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def reclaim_stale_port_on_windows(port: int) -> None:
+    opener = urllib.parse.urlparse  # keep stdlib reference clean
+    import urllib.request
+
+    no_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/shutdown",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        no_proxy.open(req, timeout=1.2).read()
+        time.sleep(0.3)
+    except Exception:
+        pass
+
+    if os.name != "nt":
+        return
+
+    try:
+        out = subprocess.check_output(
+            ["netstat", "-ano", "-p", "TCP"], text=True, errors="ignore"
+        )
+        my_pid = os.getpid()
+        pids: set[int] = set()
+        target_token = f"127.0.0.1:{port}"
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 5 and parts[1] == target_token and parts[3].upper() == "LISTENING":
+                if parts[4].isdigit():
+                    pid = int(parts[4])
+                    if pid > 0 and pid != my_pid:
+                        pids.add(pid)
+        for pid in pids:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        if pids:
+            time.sleep(0.3)
+    except Exception:
+        pass
+
+
 def main():
     parser = argparse.ArgumentParser(description="SNote Vocabulary Trainer Server")
     parser.add_argument("--port", type=int, default=8790)
@@ -1541,8 +1618,13 @@ def main():
 
     db = VocabDatabase(db_path=db_path, builtin_dict_path=builtin_dict_path)
     handler = make_handler(db, static_dir)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler)
-    print(f"[snote.vocab-trainer] Listening on http://127.0.0.1:{args.port}", flush=True)
+    try:
+        server = ExclusiveThreadingHTTPServer(("127.0.0.1", args.port), handler)
+    except OSError:
+        reclaim_stale_port_on_windows(args.port)
+        server = ExclusiveThreadingHTTPServer(("127.0.0.1", args.port), handler)
+
+    print(f"[snote.vocab-trainer v{SERVER_VERSION}] Listening on http://127.0.0.1:{args.port} (pid={os.getpid()})", flush=True)
     print(f"[snote.vocab-trainer] Database: {db_path}", flush=True)
     try:
         server.serve_forever()
